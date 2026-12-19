@@ -28,32 +28,54 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const recordId = z.number().int().positive().max(2147483647);
+const uniqueIds = z.array(recordId).max(5000).refine(ids => new Set(ids).size === ids.length, {
+  message: 'Duplicate ID',
+});
+
 export const createPropertySchema = z.object({
-  address: z.string().min(1, 'Address is required').max(500),
-  owner_name: z.string().min(1, 'Owner name is required').max(200),
-  units_count: z.coerce.number().int().positive('Units count must be a positive integer'),
+  address: z.string().trim().min(1, 'Address is required').max(500),
+  owner_name: z.string().trim().min(1, 'Owner name is required').max(200),
+  units_count: z.coerce.number().int().positive('Units count must be a positive integer').max(2147483647),
+  excludedItemIds: uniqueIds.optional(),
 });
 
 export const updatePropertySchema = z
   .object({
-    address: z.string().min(1).max(500).optional(),
-    owner_name: z.string().min(1).max(200).optional(),
-    units_count: z.coerce.number().int().positive().optional(),
+    address: z.string().trim().min(1).max(500).optional(),
+    owner_name: z.string().trim().min(1).max(200).optional(),
+    units_count: z.coerce.number().int().positive().max(2147483647).optional(),
+    excludedItemIds: uniqueIds.optional(),
   })
   .refine((data) => Object.keys(data).length > 0, { message: 'At least one field required' });
 
 export const createInspectionSchema = z.object({
   propertyId: z.coerce.number().int().positive(),
-  inspectorName: z.string().min(1, 'Inspector name is required').max(200),
+  inspectorName: z.string().trim().min(1, 'Inspector name is required').max(200),
+});
+
+const photo = z.string().max(500).regex(/^\/uploads\/[a-zA-Z0-9_-]+\.(jpe?g|png|webp)$/i).nullish();
+export const findingSchema = z.object({
+  location: z.string().max(200).nullish(),
+  comment: z.string().max(2000).nullish(),
+  photoUrl: photo,
+  assignee: z.string().max(200).nullish(),
+  dueDate: z.iso.date().nullish(),
 });
 
 export const inspectionResultSchema = z.object({
-  checklistItemId: z.number().int().positive(),
+  checklistItemId: recordId,
   status: z.enum(['OK', 'DEFECT', 'NOT_APPLICABLE'], {
     message: 'Status must be OK, DEFECT, or NOT_APPLICABLE',
   }),
   comment: z.string().max(2000).optional().nullable(),
-  photoUrl: z.string().max(500).optional().nullable(),
+  photoUrl: photo,
+  findings: z.array(findingSchema).max(50).optional(),
+  resolvedDefectIds: uniqueIds.default([]),
+}).refine(value => value.status === 'DEFECT' || !value.findings?.length, {
+  message: 'Only a DEFECT can have new findings',
+}).refine(value => value.status !== 'NOT_APPLICABLE' || !value.resolvedDefectIds.length, {
+  message: 'An inapplicable item cannot resolve defects',
 });
 
 const VALID_ROLES = ['ADMIN', 'MANAGER', 'INSPECTOR', 'READONLY'] as const;

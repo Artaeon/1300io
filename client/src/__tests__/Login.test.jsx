@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import Login from '../components/Login';
 import { ToastProvider } from '../context/ToastContext';
 
+vi.mock('../context/ThemeContext', () => ({ useTheme: () => ({ dark: false, toggleTheme: vi.fn() }) }));
 const mockLogin = vi.fn();
 const mockNavigate = vi.fn();
 
@@ -56,7 +57,7 @@ describe('Login component', () => {
     it('renders the login form', () => {
         renderLogin();
         expect(screen.getByText('Anmelden')).toBeInTheDocument();
-        expect(screen.getByLabelText('Email')).toBeInTheDocument();
+        expect(screen.getByLabelText('E-Mail')).toBeInTheDocument();
         expect(screen.getByLabelText('Passwort')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Einloggen' })).toBeInTheDocument();
     });
@@ -64,7 +65,7 @@ describe('Login component', () => {
     it('submits credentials to the login function', () => {
         mockLogin.mockResolvedValue(true);
         renderLogin();
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'test@test.com' } });
+        fireEvent.change(screen.getByLabelText('E-Mail'), { target: { value: 'test@test.com' } });
         fireEvent.change(screen.getByLabelText('Passwort'), { target: { value: 'password123' } });
         fireEvent.click(screen.getByRole('button', { name: 'Einloggen' }));
         expect(mockLogin).toHaveBeenCalledWith('test@test.com', 'password123');
@@ -74,7 +75,7 @@ describe('Login component', () => {
         const { LoginError } = await import('../context/AuthContext');
         mockLogin.mockRejectedValue(new LoginError('credentials', 401, 'Ungültige Zugangsdaten'));
         renderLogin();
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'wrong@test.com' } });
+        fireEvent.change(screen.getByLabelText('E-Mail'), { target: { value: 'wrong@test.com' } });
         fireEvent.change(screen.getByLabelText('Passwort'), { target: { value: 'wrong' } });
         fireEvent.click(screen.getByRole('button', { name: 'Einloggen' }));
         expect(await screen.findByText('Ungültige Zugangsdaten')).toBeInTheDocument();
@@ -84,7 +85,7 @@ describe('Login component', () => {
         const { LoginError } = await import('../context/AuthContext');
         mockLogin.mockRejectedValue(new LoginError('rate-limit', 429, 'Zu viele Anmeldeversuche.'));
         renderLogin();
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@b.test' } });
+        fireEvent.change(screen.getByLabelText('E-Mail'), { target: { value: 'a@b.test' } });
         fireEvent.change(screen.getByLabelText('Passwort'), { target: { value: 'x' } });
         fireEvent.click(screen.getByRole('button', { name: 'Einloggen' }));
         const el = await screen.findByRole('alert');
@@ -102,7 +103,7 @@ describe('Login component', () => {
             }),
         );
         renderLogin();
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@b.test' } });
+        fireEvent.change(screen.getByLabelText('E-Mail'), { target: { value: 'a@b.test' } });
         fireEvent.change(screen.getByLabelText('Passwort'), { target: { value: 'x' } });
         fireEvent.click(screen.getByRole('button', { name: 'Einloggen' }));
         const submitBtn = screen.getByRole('button', { name: /Anmeldung läuft/ });

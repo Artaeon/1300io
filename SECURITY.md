@@ -1,55 +1,26 @@
-# Security Policy
+# Security policy
 
-## Reporting a Vulnerability
+## Report privately
 
-If you discover a security vulnerability in 1300.io, please report it responsibly. Do not open a public GitHub issue for security vulnerabilities.
+Please keep security issues out of public issues, discussions and pull requests. Use [GitHub private reporting](https://github.com/Artaeon/1300io/security/advisories/new) when available. Otherwise send a short initial report to `security@stoicera.com` with the subject `1300.io security report`.
 
-Use [GitHub's private vulnerability reporting](https://github.com/Artaeon/1300io/security/advisories/new)
-when available, or email `security@stoicera.com` with the subject
-"1300.io security report". Do not include credentials, production data,
-or unrelated personal information in the report.
+Include the affected version or commit, the observed behavior, its impact and a minimal reproduction with fictional data. Test only on an isolated installation you control. Do not send live credentials, reset links, session cookies, database dumps, customer information, real property photos or full logs.
 
-## What to Include
+For an incident involving a particular installation, notify that installation's operator through its own private channel. The project maintainers cannot access or administer self-hosted systems.
 
-- Description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Suggested fix (if you have one)
+## Supported code and disclosure
 
-## Response Timeline
+The current `main` branch is the primary target for fixes. Older versions receive best-effort support. Reports about access control, uploads, generated reports, local draft storage and unintended disclosure are welcome. Please give maintainers time to investigate and coordinate publication. We will only credit reporters publicly with their consent.
 
-- **Acknowledgment**: Within 48 hours of receiving your report
-- **Initial assessment**: Within 5 business days
-- **Resolution target**: Within 30 days for critical issues, 90 days for lower severity
+The project aims to acknowledge reports within 48 hours and provide an initial assessment within five business days. Resolution targets are 30 days for critical issues and 90 days for lower severity. After releasing a fix, maintainers publish an advisory and update the changelog.
 
-## Scope
+Denial-of-service testing, social engineering and physical access to servers are outside the scope of this policy. For third-party issues, describe the specific impact on this project.
 
-The following are in scope:
-- Authentication and authorization bypasses
-- Injection vulnerabilities (SQL, XSS, command injection)
-- Sensitive data exposure
-- Server-side request forgery (SSRF)
-- Insecure file upload handling
-- PDF generation security issues
+## Before handling real inspections
 
-The following are out of scope:
-- Denial of service attacks
-- Social engineering
-- Known third-party issues without a project-specific impact or reproducible exploit
-- Issues that require physical access to the server
+- Restrict access during initial setup. Use HTTPS and a dedicated origin for each installation.
+- Use separate local and deployment credentials. Keep backups, uploads, generated reports and client build settings out of version control.
+- Use a trusted browser profile. Pending inspection answers and photos can remain in IndexedDB until synchronization or explicit discard. Verify synchronization before changing devices or clearing browser storage.
+- Review logging, access to backups, retention and deletion procedures with the operator. Test recovery using a disposable installation.
 
-## Supported Versions
-
-| Version | Supported |
-|---------|-----------|
-| Latest on `main` | Yes |
-| Older releases | Best effort |
-
-## Disclosure Policy
-
-We follow responsible disclosure. Once a fix is released, we will:
-1. Credit the reporter (unless they prefer anonymity)
-2. Publish a security advisory on GitHub
-3. Update the changelog
-
-We ask that you give us reasonable time to address the issue before public disclosure.
+See [deployment](docs/DEPLOYMENT.md), [operations](docs/RUNBOOK.md) and [contributor privacy checks](CONTRIBUTING.md#keep-public-examples-fictional).

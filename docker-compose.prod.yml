@@ -20,7 +20,7 @@ services:
       context: ./server
       dockerfile: Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     env_file:
       - .env
     environment:
@@ -34,7 +34,7 @@ services:
       - uploads-data:/data/uploads
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/healthz"]
+      test: ["CMD", "wget", "-q", "--spider", "--header=X-Forwarded-Proto: https", "http://127.0.0.1:3000/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -44,8 +44,13 @@ services:
     build:
       context: ./client
       dockerfile: Dockerfile
+      args:
+        VITE_LEGAL_NAME: ${VITE_LEGAL_NAME:-}
+        VITE_LEGAL_ADDRESS: ${VITE_LEGAL_ADDRESS:-}
+        VITE_LEGAL_EMAIL: ${VITE_LEGAL_EMAIL:-}
+        VITE_LEGAL_PHONE: ${VITE_LEGAL_PHONE:-}
     ports:
-      - "80:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       server:
         condition: service_healthy

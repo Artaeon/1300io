@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, UserPlus, Loader2, CheckCircle, AlertTriangle, ArrowRight, ArrowLeft, ShieldCheck, Moon, Sun, Eye, EyeOff, Check } from 'lucide-react';
+import { Building2, UserPlus, Loader2, CheckCircle, AlertTriangle, ArrowRight, ArrowLeft, Moon, Sun, Eye, EyeOff, Check } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import Logo from './Logo';
@@ -139,13 +139,7 @@ export default function Setup({ onInitialized }) {
     }
 
     return (
-        <div className="relative min-h-screen flex flex-col bg-gradient-to-b from-blue-50 via-white to-gray-100 dark:from-gray-950 dark:via-gray-950 dark:to-gray-900 overflow-hidden">
-            {/* Decorative ambient blobs — purely visual, behind everything */}
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-                <div className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-blue-300/40 dark:bg-blue-600/20 blur-3xl animate-blob-a" />
-                <div className="absolute -bottom-32 -right-20 w-96 h-96 rounded-full bg-indigo-300/40 dark:bg-indigo-700/20 blur-3xl animate-blob-b" />
-                <div className="absolute top-1/3 right-1/4 w-64 h-64 rounded-full bg-purple-200/30 dark:bg-purple-700/10 blur-3xl animate-blob-a" style={{ animationDelay: '4s' }} />
-            </div>
+        <div className="relative min-h-screen flex flex-col">
             <button
                 type="button"
                 onClick={toggleTheme}
@@ -156,13 +150,13 @@ export default function Setup({ onInitialized }) {
                 {dark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
             <div className="relative flex-1 flex flex-col items-center justify-center p-4">
-                <div className="flex items-center gap-3 mb-6 animate-fade-in-up animate-breathe text-gray-900 dark:text-gray-100">
+                <div className="flex items-center gap-3 mb-6 animate-fade-in-up text-gray-900 dark:text-gray-100">
                     <Logo size={44} />
                 </div>
                 <form
                     onSubmit={onFormSubmit}
                     noValidate
-                    className="hover-lift bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-xl hover:shadow-2xl max-w-md w-full animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60"
+                    className="bg-white dark:bg-gray-900 p-6 sm:p-8 rounded-3xl shadow-sm max-w-md w-full animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60"
                 >
                     <StepIndicator step={step} total={TOTAL_STEPS} />
 
@@ -329,14 +323,7 @@ function WelcomeStep() {
     ];
     return (
         <div className="text-center">
-            <div className="flex justify-center mb-5">
-                <div className="relative animate-breathe">
-                    <div className="absolute inset-0 rounded-2xl animate-pulse-ring" />
-                    <div className="bg-gradient-to-br from-blue-500 to-indigo-600 p-4 rounded-2xl shadow-lg">
-                        <ShieldCheck size={40} className="text-white" />
-                    </div>
-                </div>
-            </div>
+            <img className="model mx-auto mb-6 max-w-56" src="/haus.webp" width="1100" height="733" alt="" />
             <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-1">
                 Willkommen bei 1300.io
             </h1>
@@ -379,7 +366,7 @@ function AdminStep({ name, setName, email, setEmail, password, setPassword, conf
     return (
         <div>
             <div className="flex justify-center mb-4">
-                <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl shadow-sm animate-breathe">
+                <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl shadow-sm ">
                     <UserPlus size={32} className="text-blue-600 dark:text-blue-400" />
                 </div>
             </div>
@@ -418,7 +405,7 @@ function OrgStep({ name, setName, error, disabled }) {
     return (
         <div>
             <div className="flex justify-center mb-4">
-                <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl shadow-sm animate-breathe">
+                <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl shadow-sm ">
                     <Building2 size={32} className="text-blue-600 dark:text-blue-400" />
                 </div>
             </div>

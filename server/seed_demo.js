@@ -1,98 +1,71 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const { PrismaClient } = require('@prisma/client');
+const { activeChecklist, applyDefects, propertySnapshot } = require('./lib/inspectionLifecycle');
 const prisma = new PrismaClient();
 
+const day = (offset) => new Date(Date.now() + offset * 86400000);
+const deadline = (offset) => day(offset).toISOString().slice(0, 10);
+
+async function seedDemo(tx) {
+    await tx.$executeRaw`LOCK TABLE "Property" IN SHARE ROW EXCLUSIVE MODE`;
+    const organizations = await tx.organization.findMany({ select: { id: true }, take: 2 });
+    if (organizations.length !== 1 || await tx.property.count()) {
+        throw new Error('Demo requires one organization from /setup and an empty property list.');
+    }
+    const checklist = await activeChecklist(tx, []);
+    const items = checklist.flatMap(category => category.items);
+    const handrail = items.find(item => item.text.includes('Geländer und Handläufe'));
+    if (!handrail) throw new Error('Demo requires the sample checklist. Run npm run db:seed first.');
+
+    const examples = [
+        { address: 'Musterhof 1, Beispielstadt', owner_name: 'Demo Hausverwaltung', units_count: 18 },
+        { address: 'Beispielring 7, Musterort', owner_name: 'Demo Wohnbau', units_count: 12 },
+        { address: 'Modellplatz 5, Beispielstadt', owner_name: 'Demo Wohnbau', units_count: 28 },
+    ];
+    const findings = [
+        { location: 'Stiege A, 1. OG', comment: 'Handlauf locker', assignee: 'Haustechnik', dueDate: deadline(3) },
+        { location: 'Stiege B, EG', comment: 'Endkappe fehlt', assignee: 'Montageteam', dueDate: deadline(7) },
+    ];
+
+    for (const [index, example] of examples.entries()) {
+        const property = await tx.property.create({
+            data: { ...example, organizationId: organizations[0].id },
+        });
+        if (index === 2) continue;
+        const ended = day(index === 0 ? -1 : -380);
+        const inspection = await tx.inspection.create({
+            data: {
+                property_id: property.id, inspector_name: 'Demo Prüfteam',
+                checklist, propertySnapshot: propertySnapshot(property),
+                date: new Date(ended.getTime() - 3600000), ended_at: ended, status: 'COMPLETED',
+                results: {
+                    create: items.map(item => {
+                        const flagged = index === 0 && item.id === handrail.id;
+                        return {
+                            checklist_item_id: item.id,
+                            status: flagged ? 'DEFECT' : 'OK',
+                            findings: flagged ? findings : [],
+                        };
+                    }),
+                },
+            },
+            include: { results: true },
+        });
+        await applyDefects(tx, property.id, inspection.results);
+    }
+}
+
 async function main() {
-    console.log('Seeding demo inspection data...');
-
-    // Get existing data
-    const properties = await prisma.property.findMany();
-    const categories = await prisma.checklistCategory.findMany({ include: { items: true } });
-
-    if (properties.length === 0 || categories.length === 0) {
-        console.error('Please run prisma/seed.js first to create base data.');
-        process.exit(1);
+    if (!['development', 'test'].includes(process.env.NODE_ENV)) {
+        throw new Error('Demo is available only in development or test.');
     }
-
-    const allItems = categories.flatMap(c => c.items);
-
-    // Create a completed inspection for the first property
-    const inspection1 = await prisma.inspection.create({
-        data: {
-            property_id: properties[0].id,
-            inspector_name: 'Max Mustermann',
-            status: 'COMPLETED',
-            ended_at: new Date('2026-02-28T14:30:00'),
-        }
-    });
-
-    // Add results for all checklist items
-    for (const item of allItems) {
-        const statuses = ['OK', 'OK', 'OK', 'DEFECT', 'OK', 'NOT_APPLICABLE'];
-        const status = statuses[item.id % statuses.length];
-
-        await prisma.inspectionResult.create({
-            data: {
-                inspection_id: inspection1.id,
-                checklist_item_id: item.id,
-                status,
-                comment: status === 'DEFECT' ? 'Reparatur erforderlich - sichtbarer Schaden festgestellt.' : null,
-            }
-        });
-    }
-
-    console.log(`Created completed inspection #${inspection1.id} for ${properties[0].address}`);
-
-    // Create a second completed inspection for the second property
-    const inspection2 = await prisma.inspection.create({
-        data: {
-            property_id: properties[1].id,
-            inspector_name: 'Anna Huber',
-            status: 'COMPLETED',
-            ended_at: new Date('2026-02-20T10:15:00'),
-        }
-    });
-
-    for (const item of allItems) {
-        await prisma.inspectionResult.create({
-            data: {
-                inspection_id: inspection2.id,
-                checklist_item_id: item.id,
-                status: 'OK',
-            }
-        });
-    }
-
-    console.log(`Created completed inspection #${inspection2.id} for ${properties[1].address}`);
-
-    // Create a draft inspection (in progress)
-    const inspection3 = await prisma.inspection.create({
-        data: {
-            property_id: properties[0].id,
-            inspector_name: 'Max Mustermann',
-            status: 'DRAFT',
-        }
-    });
-
-    // Add partial results
-    for (let i = 0; i < Math.min(5, allItems.length); i++) {
-        await prisma.inspectionResult.create({
-            data: {
-                inspection_id: inspection3.id,
-                checklist_item_id: allItems[i].id,
-                status: i % 3 === 0 ? 'DEFECT' : 'OK',
-                comment: i % 3 === 0 ? 'Mangel dokumentiert' : null,
-            }
-        });
-    }
-
-    console.log(`Created draft inspection #${inspection3.id} for ${properties[0].address}`);
-    console.log('Demo data seeding complete.');
+    await prisma.$transaction(seedDemo);
+    console.log('Created three demo properties, two reports and two open defects.');
 }
 
 main()
-    .catch(e => {
-        console.error(e);
-        process.exit(1);
+    .catch(error => {
+        console.error(error.message);
+        process.exitCode = 1;
     })
     .finally(() => prisma.$disconnect());

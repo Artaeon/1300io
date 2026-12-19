@@ -1,689 +1,360 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, ClipboardCheck,
+    CloudCheck, CloudOff, LoaderCircle, MapPin, Pause, RotateCw, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast';
 import { useBeforeUnload } from '../hooks/useBeforeUnload';
-import PhotoLightbox from './ui/PhotoLightbox';
-import { Camera, Check, AlertTriangle, XCircle, ArrowRight, Loader2, RotateCcw, ZoomIn, Trash2 } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import Logo from './Logo';
+import ConfirmDialog from './ui/ConfirmDialog';
+import InspectionItem from './inspection/InspectionItem';
+import { draftScope, outbox } from './inspection/outbox';
+import { createDraftSync } from './inspection/draftSync';
+import { isAnswered, restoreAnswers } from './inspection/answers';
+import './inspection/inspection.css';
 
-function AuthenticatedPhoto({ url, authFetch, onOpen }) {
-    const [objectUrl, setObjectUrl] = useState(null);
+async function loadInspection({ userId, name, propertyId, authFetch, signal }) {
+    const load = async (path, options) => {
+        const response = await authFetch('/api/' + path, { ...options, signal });
+        if (!response.ok) throw new Error('Request failed');
+        return response.json();
+    };
+    const base = 'properties/' + propertyId;
+    const [property, defects, existing] = await Promise.all([
+        load(base), load(base + '/defects'), load(base + '/draft-inspection'),
+    ]);
+    if (signal.aborted) return;
+    const draft = existing || await load('inspections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ propertyId, inspectorName: name }),
+    });
+    const categories = draft.checklist.filter(category => category.items.length);
+    if (!categories.length) throw new Error('No checklist');
+    const scope = draftScope(userId, propertyId, draft.id);
+    let unavailable = false;
+    const [results, restored] = await Promise.all([
+        existing ? load('inspections/' + draft.id + '/results') : [],
+        outbox.read(scope).catch(() => {
+            unavailable = true;
+            return [];
+        }),
+    ]);
+    const previous = {};
+    for (const defect of defects) {
+        if (defect.status === 'OPEN') (previous[defect.checklist_item_id] ??= []).push(defect);
+    }
+    const sync = createDraftSync({
+        scope, inspectionId: draft.id, answers: restoreAnswers(results), restored, authFetch,
+    });
+    return { property, draft, categories, previous, scope, sync, unavailable, resume: !!existing };
+}
+
+function DraftLoader({ propertyId, userId, name, authFetch }) {
+    const [session, setSession] = useState(null);
     const [failed, setFailed] = useState(false);
-
+    const [discarding, setDiscarding] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    const navigate = useNavigate();
+    const { toast } = useToast();
+    const back = '/properties/' + propertyId;
     useEffect(() => {
         const controller = new AbortController();
-        let createdUrl = null;
+        const signal = controller.signal;
+        loadInspection({ userId, name, propertyId, authFetch, signal })
+            .then(data => { if (!signal.aborted) setSession(data); })
+            .catch(() => { if (!signal.aborted) setFailed(true); });
+        return () => controller.abort();
+    }, [userId, name, propertyId, authFetch, attempt]);
 
-        authFetch(url, { signal: controller.signal })
-            .then((response) => {
-                if (!response.ok) throw new Error('Photo unavailable');
-                return response.blob();
-            })
-            .then((blob) => {
-                if (controller.signal.aborted) return;
-                createdUrl = URL.createObjectURL(blob);
-                setObjectUrl(createdUrl);
-            })
-            .catch((error) => {
-                if (error.name !== 'AbortError') setFailed(true);
-            });
-
-        return () => {
-            controller.abort();
-            if (createdUrl) URL.revokeObjectURL(createdUrl);
-        };
-    }, [url, authFetch]);
-
-    if (failed) {
-        return (
-            <div className="w-full h-48 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 flex items-center justify-center text-sm text-red-700 dark:text-red-300">
-                Foto konnte nicht geladen werden
-            </div>
-        );
+    async function discard() {
+        try {
+            const response = await authFetch('/api/inspections/' + session.draft.id, { method: 'DELETE' });
+            if (!response.ok) throw new Error('Delete failed');
+        } catch (error) {
+            toast.error('Entwurf konnte nicht verworfen werden.');
+            throw error;
+        }
+        await outbox.discard(session.scope).catch(() => toast.error('Bitte lokale Website-Daten auf diesem Gerät prüfen.'));
+        navigate(back, { replace: true });
     }
 
-    if (!objectUrl) {
-        return (
-            <div className="w-full h-48 rounded-xl border border-gray-200 dark:border-gray-700 flex items-center justify-center">
-                <Loader2 className="animate-spin text-gray-400" size={24} />
-            </div>
-        );
-    }
+    if (session && !session.resume) return <Inspection session={session} />;
+    if (!session && !failed) return <div className="iw-loading" role="status"><LoaderCircle className="animate-spin" /> Prüfung wird geladen …</div>;
 
     return (
-        <button
-            type="button"
-            onClick={() => onOpen(objectUrl)}
-            aria-label="Foto vergrößern"
-            className="block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl"
-        >
-            <img
-                src={objectUrl}
-                alt="Dokumentierter Mangel"
-                className="w-full h-48 object-cover rounded-xl border border-gray-200 dark:border-gray-700"
-            />
-            <div className="absolute inset-0 rounded-xl bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
-                <ZoomIn className="text-white drop-shadow" size={28} />
-            </div>
-        </button>
+        <div className="iw iw-center">
+            <section className="iw-sheet">
+                <Logo size={32} />
+                {failed ? (
+                    <>
+                        <h1>Prüfung nicht verfügbar</h1>
+                        <p role="alert">Zum Starten oder Fortsetzen sind eine Verbindung und eine hinterlegte Prüfliste erforderlich.</p>
+                        <button className="iw-action iw-primary" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>
+                            <RotateCw size={17} /> Erneut versuchen
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <h1>Prüfung fortsetzen?</h1>
+                        <p>{session.property.address}</p>
+                        <p>Entwurf vom {new Date(session.draft.date).toLocaleDateString('de-AT')} · {session.draft.inspector_name}</p>
+                        {!!session.sync.snapshot().pending && <p>Auf diesem Gerät warten Änderungen auf die Übertragung.</p>}
+                        <button type="button" className="iw-action iw-primary" onClick={() => setSession({ ...session, resume: false })}>
+                            Entwurf fortsetzen <ArrowRight size={18} />
+                        </button>
+                        <button className="iw-action iw-danger" type="button" onClick={() => setDiscarding(true)}>Entwurf verwerfen</button>
+                        <ConfirmDialog open={discarding} title="Entwurf verwerfen?" destructive confirmLabel="Verwerfen"
+                            onClose={() => setDiscarding(false)} onConfirm={discard}
+                            message="Alle Antworten und Fotos dieses Entwurfs gehen verloren, einschließlich lokaler Änderungen. Frühere Prüfungen bleiben unverändert." />
+                    </>
+                )}
+                <Link to={back} className="iw-link">Zurück zum Objekt</Link>
+            </section>
+        </div>
     );
 }
 
 export default function InspectionWizard() {
     const { propertyId } = useParams();
-    const navigate = useNavigate();
-
     const { user, authFetch } = useAuth();
+    if (!user?.id || !user?.name) {
+        return <div className="iw-loading" role="status">Prüferdaten werden geladen …</div>;
+    }
+    return <DraftLoader key={user.id + ':' + propertyId} propertyId={propertyId} userId={user.id} name={user.name} authFetch={authFetch} />;
+}
+
+function Review({ items, answers, previous, missing, jump }) {
+    const findings = items.flatMap(item => (answers[item.id]?.findings ?? []).map(finding => ({ item, finding })));
+    const resolved = items.flatMap(item => answers[item.id]?.resolvedDefectIds ?? []);
+    const old = Object.values(previous).flat().filter(d => !resolved.includes(d.id));
+    const stats = [
+        ['In Ordnung', items.filter(item => answers[item.id]?.status === 'OK').length],
+        ['Entfällt', items.filter(item => answers[item.id]?.status === 'NOT_APPLICABLE').length],
+        ['Neue Mängel', findings.length],
+        ['Bisherige Mängel weiterhin offen', old.length],
+        ['Behebung bestätigt', resolved.length],
+    ];
+    return (
+        <div className="iw-review">
+            {missing.length > 0 && (
+                <section>
+                    <h2>Noch zu prüfen · {missing.length}</h2>
+                    {missing.map(item => (
+                        <button type="button" key={item.id} onClick={() => jump(item.id)}>
+                            {item.text} <ChevronRight size={16} />
+                        </button>
+                    ))}
+                </section>
+            )}
+            <section>
+                <h2>Ergebnis</h2>
+                <dl>
+                    {stats.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
+                </dl>
+            </section>
+            {findings.length > 0 && (
+                <section>
+                    <h2>Neue Mängel</h2>
+                    {findings.map(({ item, finding }, index) => (
+                        <button type="button" key={index} onClick={() => jump(item.id)}>
+                            <span>
+                                {finding.location || 'Mangel ' + (index + 1)}
+                                <small>{finding.comment || item.text}</small>
+                                {finding.assignee && <small>Zuständig · {finding.assignee}</small>}
+                                {finding.dueDate && <small>Frist · {new Date(finding.dueDate).toLocaleDateString('de-AT', { timeZone: 'UTC' })}</small>}
+                            </span>
+                            <ChevronRight size={16} />
+                        </button>
+                    ))}
+                </section>
+            )}
+            {old.length > 0 && (
+                <section>
+                    <h2>Weiterhin offene Mängel</h2>
+                    {old.map(defect => {
+                        const item = items.find(q => q.id === defect.checklist_item_id);
+                        const text = defect.location || defect.comment || item?.text || 'Mangel #' + defect.id;
+                        return item ? (
+                            <button type="button" key={defect.id} onClick={() => jump(item.id)}>
+                                {text} <ChevronRight size={16} />
+                            </button>
+                        ) : <p key={defect.id}>{text}</p>;
+                    })}
+                </section>
+            )}
+            <p>Beim Abschluss wird die Prüfung gespeichert. Danach können Sie die Antworten nicht mehr ändern.</p>
+        </div>
+    );
+}
+
+function Inspection({ session }) {
+    const { sync, property, categories, previous, draft, unavailable } = session;
+    const { authFetch } = useAuth();
+    const navigate = useNavigate();
     const { toast } = useToast();
-    const [categories, setCategories] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [currentCategoryIndex, setCurrentCategoryIndex] = useState(0);
-    const [answers, setAnswers] = useState({});
-    const [inspectionId, setInspectionId] = useState(null);
-    const [openDefects, setOpenDefects] = useState({}); // itemId -> defect info
+    const online = useOnlineStatus();
+    const { answers, pending, unsafe, localFailure, syncing, error, failedItem } = useSyncExternalStore(sync.subscribe, sync.snapshot);
+    const items = categories.flatMap(category => category.items);
+    const done = item => isAnswered(answers[item.id], previous[item.id]);
+    const missing = items.filter(item => !done(item));
+    const [index, setIndex] = useState(() => {
+        const incomplete = categories.findIndex(category => !category.items.every(done));
+        return incomplete < 0 ? categories.length : incomplete;
+    });
+    const [processing, setProcessing] = useState(false);
+    const [pausing, setPausing] = useState(false);
+    const [finishing, setFinishing] = useState(false);
+    const heading = useRef(null);
+    const category = categories[index];
+    const review = index === categories.length;
+    const total = items.length;
+    const answered = total - missing.length;
+    const pauseUrl = '/properties/' + property.id;
+    const submitDisabled = !online || !!pending || !!missing.length || processing || finishing;
+    const StatusIcon = !online || error ? CloudOff : pending ? LoaderCircle : CloudCheck;
+    const status = !online ? pending && !unsafe ? 'Lokal gesichert' : 'Offline'
+        : error ? 'Ausstehend' : pending ? 'Speichern …' : 'Gespeichert';
+    const sections = categories.map(section => ({
+        title: section.name, total: section.items.length, checked: section.items.filter(done).length,
+    })).concat({ title: 'Übersicht' });
 
-    // Draft resume state
-    const [existingDraft, setExistingDraft] = useState(null);
-    const [showResumeDialog, setShowResumeDialog] = useState(false);
+    useEffect(() => sync.start(), [sync]);
+    useBeforeUnload(unsafe || processing || finishing);
 
-    // Loading & Error States
-    const [uploadingItems, setUploadingItems] = useState({});
-    const [savingStatus, setSavingStatus] = useState({});
-    const [saveErrors, setSaveErrors] = useState({});
-    const [isSaving, setIsSaving] = useState(false);
-    const [isDirty, setIsDirty] = useState(false);
-    const [submitted, setSubmitted] = useState(false);
-
-    // Debounce timers for comment auto-save
-    const commentTimers = useRef({});
-
-    // Lightbox state — which photo (if any) is being viewed full-screen
-    const [lightboxSrc, setLightboxSrc] = useState(null);
-
-    // Warn on tab-close / reload if there are unsaved answers in flight.
-    // hasActiveUploads is true during photo upload; we also guard against
-    // the 1s comment debounce window by tracking isDirty.
-    const hasActiveUploads = Object.values(uploadingItems).some((v) => v);
-    useBeforeUnload((isDirty || hasActiveUploads) && !submitted);
-
-    const showToast = useCallback(
-        (message, type = 'success') => {
-            if (type === 'error') toast.error(message);
-            else toast.success(message);
-        },
-        [toast],
-    );
-
-    // Save a single result to the server.
-    //
-    // Errors are tracked per-item in saveErrors so the UI can show a
-    // small red indicator on the affected row. isDirty flips on every
-    // save attempt so beforeunload warns if the user closes the tab
-    // before a save completes. It's cleared only on successful save.
-    const saveResult = useCallback(
-        async (inspId, itemId, answer, { silent = false } = {}) => {
-            if (!inspId || !answer.status) return;
-            setIsDirty(true);
-            try {
-                const res = await authFetch(`/api/inspections/${inspId}/results`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        checklistItemId: parseInt(itemId),
-                        status: answer.status,
-                        comment: answer.comment || '',
-                        photoUrl: answer.photoUrl || '',
-                    }),
-                });
-                if (!res.ok) throw new Error('save failed');
-                setSaveErrors((prev) => {
-                    if (!prev[itemId]) return prev;
-                    const next = { ...prev };
-                    delete next[itemId];
-                    return next;
-                });
-                setIsDirty(false);
-            } catch {
-                setSaveErrors((prev) => ({ ...prev, [itemId]: true }));
-                if (!silent) {
-                    toast.error('Speichern fehlgeschlagen.', {
-                        action: {
-                            label: 'Erneut',
-                            onClick: () => saveResult(inspId, itemId, answer, { silent: true }),
-                        },
-                    });
-                }
+    function go(next, itemId) {
+        if (processing || finishing) return;
+        setIndex(next);
+        requestAnimationFrame(() => {
+            if (itemId) {
+                const node = document.getElementById('question-' + itemId);
+                node?.focus({ preventScroll: true });
+                node?.scrollIntoView({ block: 'center' });
+            } else {
+                window.scrollTo(0, 0);
+                heading.current?.focus({ preventScroll: true });
             }
-        },
-        [authFetch, toast],
-    );
-
-    // Resume a draft — load existing results into answers state
-    const resumeDraft = useCallback(async (draftId) => {
-        setInspectionId(draftId);
-        setShowResumeDialog(false);
-        try {
-            const res = await authFetch(`/api/inspections/${draftId}/results`);
-            if (!res.ok) throw new Error('Failed to load results');
-            const results = await res.json();
-            const restored = {};
-            results.forEach(r => {
-                restored[r.checklist_item_id] = {
-                    status: r.status,
-                    comment: r.comment || '',
-                    photoUrl: r.photo_url || ''
-                };
-            });
-            setAnswers(restored);
-            showToast('Entwurf wiederhergestellt');
-        } catch {
-            showToast('Entwurf konnte nicht geladen werden', 'error');
-        }
-    }, [authFetch, showToast]);
-
-    // Delete the existing draft, then start a fresh inspection.
-    const discardDraft = useCallback(async () => {
-        if (!existingDraft) return;
-        try {
-            const res = await authFetch(`/api/inspections/${existingDraft.id}`, { method: 'DELETE' });
-            if (!res.ok) throw new Error('Delete failed');
-            toast.success('Entwurf verworfen');
-            setExistingDraft(null);
-            setShowResumeDialog(false);
-            // Trigger createNewInspection via useEffect branch: clear
-            // the draft first so re-init picks the fresh path.
-        } catch {
-            toast.error('Entwurf konnte nicht gelöscht werden.');
-        }
-    }, [authFetch, existingDraft, toast]);
-
-    // Create a new inspection
-    const createNewInspection = useCallback(async () => {
-        setShowResumeDialog(false);
-        try {
-            const res = await authFetch('/api/inspections', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    propertyId,
-                    inspectorName: user?.name || 'Inspector'
-                })
-            });
-            if (!res.ok) throw new Error('Inspection creation failed');
-            const data = await res.json();
-            setInspectionId(data.id);
-        } catch {
-            showToast('Prüfung konnte nicht erstellt werden!', 'error');
-        }
-    }, [authFetch, propertyId, user?.name, showToast]);
-
-    // Initialize — check for draft, load checklist, fetch open defects
-    useEffect(() => {
-        const init = async () => {
-            try {
-                // Fetch checklist and open defects in parallel
-                const [catRes, defectsRes] = await Promise.all([
-                    authFetch('/api/checklist/categories'),
-                    authFetch(`/api/properties/${propertyId}/defects`)
-                ]);
-
-                if (!catRes.ok) throw new Error('Failed to load checklist');
-                const catData = await catRes.json();
-                setCategories(catData);
-
-                // Build lookup of open defects by checklist item id
-                if (defectsRes.ok) {
-                    const allDefects = await defectsRes.json();
-                    const openMap = {};
-                    allDefects.forEach(d => {
-                        if (d.status === 'OPEN') {
-                            openMap[d.checklist_item_id] = d;
-                        }
-                    });
-                    setOpenDefects(openMap);
-                }
-
-                // Check for existing draft
-                const draftRes = await authFetch(`/api/properties/${propertyId}/draft-inspection`);
-                const draft = await draftRes.json();
-
-                if (draft) {
-                    setExistingDraft(draft);
-                    setShowResumeDialog(true);
-                } else {
-                    await createNewInspection();
-                }
-            } catch {
-                showToast('Initialisierung fehlgeschlagen!', 'error');
-            } finally {
-                setLoading(false);
-            }
-        };
-        init();
-    }, [propertyId, authFetch, showToast, createNewInspection]);
-
-    // Auto-save on status change
-    const handleStatusChange = useCallback((itemId, status) => {
-        setAnswers(prev => {
-            const updated = {
-                ...prev,
-                [itemId]: { ...prev[itemId], status, comment: prev[itemId]?.comment || '', photoUrl: prev[itemId]?.photoUrl || '' }
-            };
-            // Auto-save immediately
-            if (inspectionId) {
-                saveResult(inspectionId, itemId, updated[itemId]);
-            }
-            return updated;
         });
-
-        // Visual feedback
-        setSavingStatus(prev => ({ ...prev, [itemId]: true }));
-        setTimeout(() => {
-            setSavingStatus(prev => ({ ...prev, [itemId]: false }));
-        }, 300);
-    }, [inspectionId, saveResult]);
-
-    // Update defect details (comment, photoUrl)
-    const handleDefectUpdate = useCallback((itemId, field, value) => {
-        setAnswers(prev => {
-            const updated = {
-                ...prev,
-                [itemId]: { ...prev[itemId], [field]: value }
-            };
-
-            // Debounce comment auto-save (1s)
-            if (field === 'comment' && inspectionId && updated[itemId]?.status) {
-                if (commentTimers.current[itemId]) {
-                    clearTimeout(commentTimers.current[itemId]);
-                }
-                commentTimers.current[itemId] = setTimeout(() => {
-                    saveResult(inspectionId, itemId, updated[itemId]);
-                }, 1000);
-            }
-
-            return updated;
-        });
-    }, [inspectionId, saveResult]);
-
-    const handleFileUpload = async (itemId, file) => {
-        if (!file) return;
-
-        setUploadingItems(prev => ({ ...prev, [itemId]: true }));
-
-        // Compress image before upload (max 1920px width, 0.8 quality)
-        let uploadFile = file;
-        if (file.type.startsWith('image/')) {
-            try {
-                uploadFile = await new Promise((resolve) => {
-                    const img = new Image();
-                    img.onload = () => {
-                        const MAX_WIDTH = 1920;
-                        let { width, height } = img;
-                        if (width > MAX_WIDTH) {
-                            height = Math.round(height * (MAX_WIDTH / width));
-                            width = MAX_WIDTH;
-                        }
-                        const canvas = document.createElement('canvas');
-                        canvas.width = width;
-                        canvas.height = height;
-                        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-                        canvas.toBlob((blob) => {
-                            resolve(blob ? new File([blob], file.name, { type: 'image/jpeg' }) : file);
-                        }, 'image/jpeg', 0.8);
-                    };
-                    img.onerror = () => resolve(file);
-                    img.src = URL.createObjectURL(file);
-                });
-            } catch {
-                uploadFile = file;
-            }
-        }
-
-        const formData = new FormData();
-        formData.append('photo', uploadFile);
-
+    }
+    function jump(id) {
+        const target = categories.findIndex(c => c.items.some(item => item.id === id));
+        if (target >= 0) go(target, id);
+    }
+    async function complete() {
+        if (submitDisabled || sync.snapshot().pending) return;
+        setFinishing(true);
         try {
-            const res = await authFetch('/api/upload', {
-                method: 'POST',
-                body: formData
+            const response = await authFetch('/api/inspections/' + draft.id + '/complete', {
+                method: 'POST', signal: AbortSignal.timeout(30000),
             });
-
-            if (!res.ok) throw new Error('Upload failed');
-
-            const data = await res.json();
-            setAnswers(prev => {
-                const updated = {
-                    ...prev,
-                    [itemId]: { ...prev[itemId], photoUrl: data.url }
-                };
-                // Auto-save after photo upload
-                if (inspectionId && updated[itemId]?.status) {
-                    saveResult(inspectionId, itemId, updated[itemId]);
-                }
-                return updated;
-            });
-            showToast('Foto erfolgreich hochgeladen!');
+            if (!response.ok) throw new Error('Incomplete');
+            navigate('/inspection/finish/' + draft.id, { replace: true });
         } catch {
-            showToast('Upload fehlgeschlagen! Bitte erneut versuchen.', 'error');
-        } finally {
-            setUploadingItems(prev => ({ ...prev, [itemId]: false }));
-        }
-    };
-
-    const handleNext = async () => {
-        if (currentCategoryIndex < categories.length - 1) {
-            window.scrollTo(0, 0);
-            setCurrentCategoryIndex((prev) => prev + 1);
-        } else {
-            // Block submit if any per-item saves are still in flight /
-            // failed — a completed inspection with missing results would
-            // ship an incomplete PDF.
-            if (Object.keys(saveErrors).length > 0) {
-                toast.error('Einige Antworten konnten nicht gespeichert werden. Bitte erneut versuchen, bevor die Prüfung abgeschlossen wird.');
+            // The final POST may have succeeded before the connection dropped.
+            const check = await authFetch('/api/inspections/' + draft.id, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+            const state = check?.ok && await check.json().catch(() => null);
+            if (state?.status === 'COMPLETED') {
+                navigate('/inspection/finish/' + draft.id, { replace: true });
                 return;
             }
-            setIsSaving(true);
-            setSubmitted(true);
-            navigate(`/inspection/finish/${inspectionId}`);
+            toast.error('Abschluss nicht bestätigt. Bitte prüfen Sie die Verbindung und öffnen Sie den Entwurf erneut.');
+            setFinishing(false);
         }
-    };
-
-    const isButtonDisabled = isSaving || hasActiveUploads;
-
-    if (loading) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-gray-100/50 dark:bg-gray-950">
-                <Loader2 size={48} className="animate-spin text-blue-600 dark:text-blue-400 mb-4" />
-                <p className="text-gray-600 dark:text-gray-400">Lade Checkliste...</p>
-            </div>
-        );
     }
-
-    // Resume dialog
-    if (showResumeDialog && existingDraft) {
-        const draftDate = new Date(existingDraft.createdAt || existingDraft.date).toLocaleDateString('de-AT');
-        return (
-            <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-gray-100/50 dark:bg-gray-950">
-                <div className="hover-lift bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-6 rounded-2xl shadow-xl hover:shadow-2xl max-w-sm w-full text-center animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
-                    <RotateCcw size={48} className="text-blue-600 dark:text-blue-400 mx-auto mb-4 animate-breathe" />
-                    <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">Offener Entwurf</h2>
-                    <p className="text-gray-600 dark:text-gray-400 mb-6">
-                        Es gibt einen offenen Entwurf vom {draftDate}. Möchten Sie diesen fortsetzen oder eine neue Prüfung starten?
-                    </p>
-                    <div className="space-y-3">
-                        <button
-                            type="button"
-                            onClick={() => resumeDraft(existingDraft.id)}
-                            className="btn-apple w-full bg-gradient-to-br from-blue-600 to-indigo-600 dark:from-blue-500 dark:to-indigo-600 text-white font-bold py-3 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950"
-                        >
-                            Entwurf fortsetzen
-                        </button>
-                        <button
-                            type="button"
-                            onClick={async () => {
-                                await discardDraft();
-                                await createNewInspection();
-                            }}
-                            className="btn-apple w-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 font-bold py-3 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400"
-                        >
-                            Entwurf verwerfen &amp; neu starten
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => navigate('/')}
-                            className="link-underline w-full text-gray-500 dark:text-gray-400 py-2 hover:text-gray-700 dark:hover:text-gray-200 focus:outline-none focus-visible:underline"
-                        >
-                            Zurück zum Dashboard
-                        </button>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
-    if (!categories.length || !categories[currentCategoryIndex]) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-gray-100/50 dark:bg-gray-950">
-                <AlertTriangle size={48} className="text-red-500 dark:text-red-400 mb-4" />
-                <p className="text-gray-600 dark:text-gray-400">Keine Prüfpunkte gefunden.</p>
-            </div>
-        );
-    }
-
-    const currentCategory = categories[currentCategoryIndex];
 
     return (
-        <div className="pb-24 bg-gray-100/50 dark:bg-gray-950 min-h-screen">
-            {/* Toasts are rendered globally via ToastProvider */}
-            <PhotoLightbox
-                src={lightboxSrc}
-                alt="Mangel-Foto in voller Größe"
-                open={lightboxSrc !== null}
-                onClose={() => setLightboxSrc(null)}
-            />
-
-            {/* Header */}
-            <div className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl sticky top-0 z-10 border-b border-gray-200/50 dark:border-gray-800/50 px-4 py-3 flex items-center justify-between">
-                <button onClick={() => navigate('/')} className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 active:scale-95 transition-all">
-                    <XCircle />
-                </button>
-                <h2 className="font-bold text-lg text-gray-900 dark:text-gray-100">{currentCategory.name}</h2>
-                <span className="text-sm font-medium text-gray-500 dark:text-gray-400">
-                    {currentCategoryIndex + 1} / {categories.length}
-                </span>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="h-1 bg-gray-200 dark:bg-gray-800">
-                <div
-                    className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-300"
-                    style={{ width: `${((currentCategoryIndex + 1) / categories.length) * 100}%` }}
-                />
-            </div>
-
-            <div className="p-4 space-y-6 max-w-lg mx-auto">
-                {currentCategory.items.map(item => {
-                    const answer = answers[item.id] || {};
-                    const isUploading = uploadingItems[item.id];
-                    const justSaved = savingStatus[item.id];
-                    const hasOpenDefect = openDefects[item.id];
-                    const saveFailed = saveErrors[item.id];
-
-                    return (
-                        <div
-                            key={item.id}
-                            className={`bg-white dark:bg-gray-900 p-4 rounded-2xl shadow-sm transition-all duration-200 ${
-                                saveFailed
-                                    ? 'ring-2 ring-red-400 dark:ring-red-500'
-                                    : justSaved
-                                      ? 'ring-2 ring-green-400 dark:ring-green-500'
-                                      : hasOpenDefect
-                                        ? 'ring-1 ring-orange-300 dark:ring-orange-500'
-                                        : ''
-                            }`}
-                        >
-                            <div className="flex items-start justify-between gap-2 mb-4">
-                                <p className="font-medium text-gray-900 dark:text-gray-100 text-lg">{item.text}</p>
-                                {hasOpenDefect && !saveFailed && (
-                                    <span className="flex items-center gap-1 text-xs font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/30 px-2 py-1 rounded-full whitespace-nowrap shrink-0">
-                                        <AlertTriangle size={12} />
-                                        Vorheriger Mangel
-                                    </span>
-                                )}
-                                {saveFailed && (
-                                    <button
-                                        type="button"
-                                        onClick={() => saveResult(inspectionId, item.id, answer)}
-                                        className="flex items-center gap-1 text-xs font-bold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 px-2 py-1 rounded-full shrink-0 hover:bg-red-100 dark:hover:bg-red-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                                    >
-                                        <AlertTriangle size={12} />
-                                        Nicht gespeichert — erneut versuchen
-                                    </button>
-                                )}
-                            </div>
-
-                            {/* Status Buttons */}
-                            <div className="grid grid-cols-3 gap-2">
-                                <button
-                                    onClick={() => handleStatusChange(item.id, 'OK')}
-                                    disabled={isUploading}
-                                    className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all active:scale-[0.97] ${answer.status === 'OK'
-                                        ? 'bg-green-50 dark:bg-green-900/30 border-green-500 text-green-700 dark:text-green-400'
-                                        : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600'
-                                        } ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                >
-                                    <Check size={28} className="mb-1" />
-                                    <span className="font-bold">OK</span>
+        <div className="iw">
+            <header className="iw-header">
+                <div className="iw-wrap">
+                    <Logo size={32} />
+                    <div className="iw-address"><MapPin size={16} /><span>{property.address}</span></div>
+                    <span className="iw-save" role="status">
+                        <StatusIcon size={17} className={syncing ? 'animate-spin' : ''} />{status}
+                    </span>
+                    <button className="iw-action iw-pause" type="button" disabled={processing || finishing || unsafe}
+                        onClick={() => pending ? setPausing(true) : navigate(pauseUrl)}>
+                        <Pause size={15} /> Pause
+                    </button>
+                </div>
+            </header>
+            <div className="iw-wrap iw-layout">
+                <aside>
+                    <div className="iw-progress">
+                        <div><strong>Fortschritt</strong><span>{answered} von {total}</span></div>
+                        <progress value={answered} max={total} aria-label="Bearbeitete Prüfpunkte" />
+                    </div>
+                    <nav aria-label="Abschnitte">
+                        {sections.map(({ title, total, checked }, i) => {
+                            const Icon = !total ? ClipboardCheck : checked === total ? CircleCheck : CircleDashed;
+                            return (
+                                <button type="button" key={i} aria-current={index === i ? 'step' : undefined}
+                                    onClick={() => go(i)} disabled={processing || finishing}>
+                                    <Icon size={17} className={total && checked === total ? 'iw-done' : ''} />
+                                    <span>{title}</span>
+                                    {total && <small>{checked}/{total}</small>}
                                 </button>
-
-                                <button
-                                    onClick={() => handleStatusChange(item.id, 'DEFECT')}
-                                    disabled={isUploading}
-                                    className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all active:scale-[0.97] ${answer.status === 'DEFECT'
-                                        ? 'bg-red-50 dark:bg-red-900/30 border-red-500 text-red-700 dark:text-red-400'
-                                        : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600'
-                                        } ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                >
-                                    <AlertTriangle size={28} className="mb-1" />
-                                    <span className="font-bold">Mangel</span>
-                                </button>
-
-                                <button
-                                    onClick={() => handleStatusChange(item.id, 'NOT_APPLICABLE')}
-                                    disabled={isUploading}
-                                    className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all active:scale-[0.97] ${answer.status === 'NOT_APPLICABLE'
-                                        ? 'bg-gray-100 dark:bg-gray-700 border-gray-400 dark:border-gray-500 text-gray-600 dark:text-gray-300'
-                                        : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600'
-                                        } ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                >
-                                    <XCircle size={28} className="mb-1" />
-                                    <span className="font-bold">N/A</span>
-                                </button>
-                            </div>
-
-                            {/* Defect Form */}
-                            {answer.status === 'DEFECT' && (
-                                <div className="mt-4 space-y-3">
-                                    <label className={`block w-full font-semibold py-3 px-4 rounded-xl text-center cursor-pointer transition-colors ${isUploading
-                                            ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-500 dark:text-blue-400'
-                                            : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-                                        }`}>
-                                        <span className="flex items-center justify-center gap-2">
-                                            {isUploading ? (
-                                                <>
-                                                    <Loader2 size={20} className="animate-spin" />
-                                                    Uploading...
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Camera size={20} />
-                                                    {answer.photoUrl ? 'Foto ändern' : 'Foto machen'}
-                                                </>
-                                            )}
-                                        </span>
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            capture="environment"
-                                            className="hidden"
-                                            disabled={isUploading}
-                                            onChange={(e) => handleFileUpload(item.id, e.target.files[0])}
-                                        />
-                                    </label>
-
-                                    {answer.photoUrl && (
-                                        <div className="relative group">
-                                            <AuthenticatedPhoto
-                                                key={answer.photoUrl}
-                                                url={answer.photoUrl}
-                                                authFetch={authFetch}
-                                                onOpen={setLightboxSrc}
-                                            />
-                                            <div className="absolute top-2 right-2 flex gap-1">
-                                                <span className="bg-green-500 text-white text-xs px-2 py-1 rounded-lg">
-                                                    Hochgeladen
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setAnswers((prev) => {
-                                                            const updated = { ...prev, [item.id]: { ...prev[item.id], photoUrl: '' } };
-                                                            if (inspectionId && updated[item.id]?.status) {
-                                                                saveResult(inspectionId, item.id, updated[item.id]);
-                                                            }
-                                                            return updated;
-                                                        });
-                                                    }}
-                                                    aria-label="Foto entfernen"
-                                                    title="Foto entfernen"
-                                                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-white/90 hover:bg-white text-red-600 shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                                                >
-                                                    <Trash2 size={14} />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <div>
-                                        <label htmlFor={`comment-${item.id}`} className="sr-only">
-                                            Beschreibung des Mangels
-                                        </label>
-                                        <textarea
-                                            id={`comment-${item.id}`}
-                                            placeholder="Beschreibung des Mangels..."
-                                            className="input-apple w-full p-3 bg-gray-100 dark:bg-gray-800 rounded-xl text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 outline-none"
-                                            rows={3}
-                                            maxLength={2000}
-                                            value={answer.comment || ''}
-                                            onChange={(e) => handleDefectUpdate(item.id, 'comment', e.target.value)}
-                                            aria-describedby={`comment-${item.id}-count`}
-                                        />
-                                        <div
-                                            id={`comment-${item.id}-count`}
-                                            className={`text-right text-xs mt-1 ${
-                                                (answer.comment?.length ?? 0) > 1800
-                                                    ? 'text-orange-600 dark:text-orange-400'
-                                                    : 'text-gray-400 dark:text-gray-500'
-                                            }`}
-                                        >
-                                            {(answer.comment?.length ?? 0)} / 2000
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-
-            {/* Footer Nav */}
-            <div className="fixed bottom-0 left-0 right-0 bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border-t border-gray-200/50 dark:border-gray-800/50 p-4 z-20">
-                <button
-                    onClick={handleNext}
-                    disabled={isButtonDisabled}
-                    className={`btn-apple w-full font-bold text-xl py-4 rounded-xl shadow-lg flex items-center justify-center gap-2 ${isButtonDisabled
-                            ? 'bg-gray-400 dark:bg-gray-600 text-gray-200 dark:text-gray-400 cursor-not-allowed'
-                            : 'bg-gradient-to-br from-blue-600 to-indigo-600 dark:from-blue-500 dark:to-indigo-600 text-white'
-                        }`}
-                >
-                    {isSaving ? (
-                        <>
-                            <Loader2 className="animate-spin" />
-                            Speichern...
-                        </>
-                    ) : hasActiveUploads ? (
-                        <>
-                            <Loader2 className="animate-spin" />
-                            Upload läuft...
-                        </>
-                    ) : (
-                        <>
-                            {currentCategoryIndex < categories.length - 1 ? 'Weiter' : 'Abschließen'}
-                            <ArrowRight />
-                        </>
+                            );
+                        })}
+                    </nav>
+                    <label className="iw-select">
+                        <span>Abschnitt wählen</span>
+                        <select aria-label="Abschnitt wählen" value={index} disabled={processing || finishing} onChange={event => go(Number(event.target.value))}>
+                            {sections.map(({ title }, i) => <option key={i} value={i}>{title}</option>)}
+                        </select>
+                        <ChevronDown size={16} />
+                    </label>
+                </aside>
+                <section className="iw-body">
+                    <div className="iw-eyebrow">{review ? 'Prüfbericht' : 'Abschnitt ' + (index + 1) + ' von ' + categories.length}</div>
+                    <h1 ref={heading} tabIndex={-1}>{review ? 'Übersicht' : category.name}</h1>
+                    {(unavailable || localFailure) && (
+                        <p role="alert" className="iw-alert">Lokale Sicherung nicht verfügbar. Bis zur Übertragung auf dieser Seite bleiben.</p>
                     )}
-                </button>
+                    {error && online && (
+                        <div className="iw-alert" role="alert">
+                            <TriangleAlert size={18} /> {error}
+                            <button onClick={() => jump(failedItem)}>Ansehen</button>
+                            <button onClick={sync.sync}>Erneut versuchen</button>
+                        </div>
+                    )}
+                    {review && !online && <p className="iw-alert">Für den Abschluss ist eine Internetverbindung erforderlich.</p>}
+                    {review ? (
+                        <Review items={items} answers={answers} previous={previous} missing={missing} jump={jump} />
+                    ) : (
+                        <fieldset disabled={processing || finishing} className="iw-questions">
+                            <legend className="sr-only">{category.name}</legend>
+                            {category.items.map((item, i) => (
+                                <InspectionItem key={item.id} item={item} number={i + 1} answer={answers[item.id]}
+                                    previous={previous[item.id] || []} edit={answer => sync.edit(item.id, answer)}
+                                    setProcessing={setProcessing} />
+                            ))}
+                        </fieldset>
+                    )}
+                </section>
             </div>
+            <footer className="iw-footer">
+                <div className="iw-wrap">
+                    <button type="button" className="iw-action" disabled={index === 0 || processing || finishing} onClick={() => go(index - 1)}>
+                        <ArrowLeft size={17} /> Zurück
+                    </button>
+                    <span>{review ? missing.length ? missing.length + ' ausstehend' : 'Alle Punkte geprüft' :
+                        sections[index].checked + ' von ' + sections[index].total + ' geprüft'}</span>
+                    {review ? (
+                        <button type="button" className="iw-action iw-primary" disabled={submitDisabled} onClick={complete}>
+                            {finishing ? <LoaderCircle className="animate-spin" size={18} /> : <Check size={18} />}
+                            {finishing ? 'Abschluss …' : 'Prüfung abschließen'}
+                        </button>
+                    ) : (
+                        <button type="button" className="iw-action iw-primary" disabled={processing} onClick={() => go(index + 1)}>
+                            {index + 1 === categories.length ? 'Zur Übersicht' : 'Weiter'} <ArrowRight size={17} />
+                        </button>
+                    )}
+                </div>
+            </footer>
+            <ConfirmDialog open={pausing} onClose={() => setPausing(false)} title="Prüfung pausieren?"
+                message="Einige Änderungen sind nur auf diesem Gerät gespeichert. Öffnen Sie den Entwurf später hier mit Internetverbindung, um sie zu übertragen."
+                confirmLabel="Pausieren" onConfirm={() => navigate(pauseUrl)} />
         </div>
     );
 }

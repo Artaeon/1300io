@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { useEffect, createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useToast } from '../hooks/useToast';
 
 const AuthContext = createContext(null);
@@ -18,10 +18,8 @@ export class LoginError extends Error {
 
 export function AuthProvider({ children }) {
     const { toast } = useToast();
-    const [user, setUser] = useState(() => {
-        const savedToken = localStorage.getItem('token');
-        return savedToken ? { token: savedToken } : null;
-    });
+    const [user, setUser] = useState(null);
+    const [restoreFailed, setRestoreFailed] = useState(false);
     const [token, setToken] = useState(() => localStorage.getItem('token'));
     const refreshPromiseRef = useRef(null);
     const sessionExpiredNoticedRef = useRef(false);
@@ -36,6 +34,7 @@ export function AuthProvider({ children }) {
                     body: JSON.stringify({ refreshToken: rt }),
                 }).catch(() => {});
             }
+            setRestoreFailed(false);
             localStorage.removeItem('token');
             localStorage.removeItem('refreshToken');
             setToken(null);
@@ -63,11 +62,14 @@ export function AuthProvider({ children }) {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ refreshToken: rt }),
                 });
+                if (rt !== localStorage.getItem('refreshToken')) return null;
                 if (!res.ok) {
+                    if (res.status !== 401 && res.status !== 403) return null;
                     logout({ reason: 'session-expired' });
                     return null;
                 }
                 const data = await res.json();
+                if (rt !== localStorage.getItem('refreshToken')) return null;
                 localStorage.setItem('token', data.token);
                 localStorage.setItem('refreshToken', data.refreshToken);
                 setToken(data.token);
@@ -98,6 +100,8 @@ export function AuthProvider({ children }) {
             let res = await fetch(url, { ...options, headers });
 
             if (res.status === 401 || res.status === 403) {
+                const latest = localStorage.getItem('token');
+                if (currentToken !== latest) return res;
                 const newToken = await refreshAccessToken();
                 if (newToken) {
                     headers.Authorization = `Bearer ${newToken}`;
@@ -108,6 +112,37 @@ export function AuthProvider({ children }) {
         },
         [refreshAccessToken],
     );
+
+    // Restore identity from the API before opening a draft. Do not persist
+    // names or roles locally, or infer permission from a cached UI state.
+    useEffect(() => {
+        if (!token || user || restoreFailed) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        authFetch('/api/users/me', { signal })
+            .then(async (res) => {
+                if (!res.ok) throw new Error('Session unavailable');
+                const profile = await res.json();
+                if (!profile.id || !profile.role) throw new Error('Missing profile');
+                if (!signal.aborted) setUser(profile);
+            })
+            .catch(() => {
+                if (!signal.aborted && localStorage.getItem('token')) setRestoreFailed(true);
+            });
+        return () => controller.abort();
+    }, [token, user, restoreFailed, authFetch]);
+
+    useEffect(() => {
+        const syncSession = (event) => {
+            if (event.key === 'token' || event.key === null) {
+                setUser(null);
+                setRestoreFailed(false);
+                setToken(localStorage.getItem('token'));
+            }
+        };
+        window.addEventListener('storage', syncSession);
+        return () => window.removeEventListener('storage', syncSession);
+    }, []);
 
     const login = useCallback(async (email, password) => {
         let res;
@@ -123,6 +158,9 @@ export function AuthProvider({ children }) {
 
         if (res.status === 401) {
             throw new LoginError('credentials', 401, 'Ungültige Zugangsdaten');
+        }
+        if (res.status === 403) {
+            throw new LoginError('verification', 403, 'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.');
         }
         if (res.status === 429) {
             throw new LoginError('rate-limit', 429, 'Zu viele Anmeldeversuche. Bitte in 15 Minuten erneut versuchen.');
@@ -152,9 +190,10 @@ export function AuthProvider({ children }) {
         sessionExpiredNoticedRef.current = false;
     }, []);
 
+    const retryRestore = useCallback(() => setRestoreFailed(false), []);
     const value = useMemo(
-        () => ({ user, token, login, logout, authFetch, bootstrapSession }),
-        [user, token, login, logout, authFetch, bootstrapSession],
+        () => ({ user, token, login, logout, authFetch, bootstrapSession, restoreFailed, retryRestore }),
+        [user, token, login, logout, authFetch, bootstrapSession, restoreFailed, retryRestore],
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

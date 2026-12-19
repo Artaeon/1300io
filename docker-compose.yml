@@ -2,7 +2,7 @@ services:
   db:
     image: postgres:16-alpine
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: onorm1300_dev
       POSTGRES_USER: onorm1300
@@ -19,8 +19,9 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile
+      target: development
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./server:/app
       - /app/node_modules
@@ -28,6 +29,7 @@ services:
       - .env
     environment:
       - NODE_ENV=development
+      - API_BIND_HOST=0.0.0.0
       - DATABASE_URL=postgresql://onorm1300:dev@db:5432/onorm1300_dev
       - UPLOAD_DIR=/app/uploads
     depends_on:
@@ -39,17 +41,17 @@ services:
     build:
       context: ./client
       dockerfile: Dockerfile
+      target: development
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./client:/app
       - /app/node_modules
     environment:
-      - VITE_API_URL=http://localhost:3000
       - VITE_API_TARGET=http://server:3000
     depends_on:
       - server
-    command: npm run dev
+    command: npm run dev -- --host 0.0.0.0
 
 volumes:
   db-data-dev:

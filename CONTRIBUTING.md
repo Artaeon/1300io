@@ -1,101 +1,58 @@
 # Contributing to 1300.io
 
-Thank you for your interest in contributing. This document outlines the development workflow, coding standards, and submission process.
+Issues and pull requests in German or English are welcome. Use the issue forms for reproducible bugs and feature proposals. Follow the [security policy](SECURITY.md) for private reports.
 
-## Development Setup
+## Keep public examples fictional
+
+- Use a disposable database, synthetic property records and addresses such as `team@example.test`. Keep real addresses, photos, signatures, invoices, GPS coordinates, QR codes and inspection reports out of issues, commits and recordings.
+- Reproduce issues locally. Write down the steps, expected result and observed result. A short error message usually suffices. Avoid uploading logs, network traces and database exports.
+- Use your public Git identity or GitHub's no-reply address. Check the author and committer fields before pushing.
+- Store operator contact details and credentials outside source control. The only environment template is [`.env.example`](.env.example). Any `VITE_*` value used in the client becomes public.
+- Only contribute text, fonts, graphics and checklists you have the right to redistribute. Link to a standard instead of copying its tables.
+
+## Set up the project
+
+Use Node.js 22, npm 10 or later, and Docker with Compose. The root, client and server each have a lockfile. Run commands from the repository root unless indicated.
 
 ```bash
-# Clone the repository
-git clone https://github.com/Artaeon/1300io.git
-cd 1300io
+npm ci
+npm ci --prefix server
+npm ci --prefix client
+npm run db:generate --prefix server
+```
 
-# Install deterministic dependencies
-npm ci --workspaces=false
-cd server && npm ci && cd ..
-cd client && npm ci && cd ..
+See the [README](README.md) to start the app. For local email tests, start `./scripts/local-mailhog.sh start`, then run `eval "$(./scripts/local-mailhog.sh env)"` in the shell that starts the API. Open the [test inbox](http://localhost:8026) locally. Stop it with `./scripts/local-mailhog.sh stop`.
 
-# Start isolated development infrastructure
+## Verify a change
+
+**Server tests erase the target database.** Use a separate, disposable PostgreSQL database whose name ends in `_test`. The helper below uses port 5433. Keep test environment variables inside the subshell.
+
+```bash
 ./scripts/local-test-db.sh start
-./scripts/local-mailhog.sh start
+(
+  set -e
+  eval "$(./scripts/local-test-db.sh env)"
+  npm run db:migrate:deploy --prefix server
+  npm test
+)
+./scripts/local-test-db.sh stop
 
-# Follow the local-development section in README.md for migrations,
-# seed data, and the two development servers.
+npm run lint
+npm run typecheck --prefix server
+npm run build --prefix server
+npm run build --prefix client
 ```
 
-## Branching Model
+Client tests can also run independently with `npm run test:client`. See [browser tests](e2e/README.md) for Playwright. Check both phone and desktop layouts for UI changes.
 
-- `main` is the production branch. All releases are tagged from `main`.
-- Create feature branches from `main`:
-  - `feat/description` for new features
-  - `fix/description` for bug fixes
-  - `chore/description` for maintenance tasks
+For workflow changes, try one inspection with two defects at different locations on the same item. Verify that discarding a draft leaves both open. In a subsequent inspection close only one, finish the report and check both records. For changes to synchronization, disconnect during a photo upload and reconnect before completing.
 
-## Commit Convention
+## Submit a pull request
 
-This project uses [Conventional Commits](https://www.conventionalcommits.org/). Every commit message must follow this format:
+1. Branch from `main` using `feat/`, `fix/` or `chore/`. Use [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(inspection): preserve open defects when discarding a draft`.
+2. Include regression tests and update relevant [architecture](docs/ARCHITECTURE.md) or [deployment](docs/DEPLOYMENT.md) notes. Check migrations against an empty database and a synthetic upgrade fixture.
+3. Inspect `git diff --cached` and `git status --short`. Run `git ls-files -ci --exclude-standard` to detect tracked files covered by ignore rules. It should produce no output. If installed, `gitleaks git --staged --redact` checks the staged patch. Review binary assets separately.
+4. Run `npm audit --audit-level=moderate` in the repository root, `client/` and `server/` when changing dependencies.
+5. Open a pull request against `main`. Describe the problem, how you verified the fix, and any migration or rollout steps. Link related public issues and request a review.
 
-```
-type(scope): short description
-
-Optional longer description.
-```
-
-**Types:**
-- `feat` -- new feature
-- `fix` -- bug fix
-- `chore` -- maintenance, dependencies, CI
-- `docs` -- documentation only
-- `refactor` -- code change that neither fixes a bug nor adds a feature
-- `test` -- adding or updating tests
-
-**Scopes** (examples):
-- `backend`, `frontend`, `auth`, `inspection`, `pdf`, `infra`, `legal`
-
-**Examples:**
-```
-feat(inspection): add photo rotation before upload
-fix(pdf): prevent empty pages when no defects found
-chore(infra): update node base image to 22-alpine
-```
-
-## Code Style
-
-- **Backend (`server/`)**: strict TypeScript; run `npm run lint` and `npm run typecheck`
-- **Frontend (`client/`)**: ES modules; run `npm run lint`
-- Use clear, descriptive variable and function names
-- Keep functions focused and short
-- No unused imports or variables
-
-## Pull Request Process
-
-1. Create a feature branch from `main`
-2. Make your changes with clear, conventional commits
-3. Ensure all tests pass: `npm test` in both `server/` and `client/`
-4. Ensure backend linting, type checking, and builds pass
-5. Ensure frontend linting and the production build pass
-6. Open a pull request against `main`
-7. Describe what your PR does, why it is needed, and how it was verified
-8. Link any related issues
-
-Pull requests require at least one review before merging.
-
-## Testing
-
-- Write tests for new features and bug fixes
-- Backend tests: `cd server && npm test` (Vitest)
-- Frontend tests: `cd client && npm test` (Vitest + Testing Library)
-- Backend quality gates: `cd server && npm run lint && npm run typecheck && npm run build`
-- Frontend quality gates: `cd client && npm run lint && npm run build`
-- Dependency review: run `npm audit` at the root and in both packages
-- Aim for meaningful coverage of business logic and API endpoints
-
-## Reporting Issues
-
-- Use GitHub Issues for bug reports and feature requests
-- For security vulnerabilities, see [SECURITY.md](SECURITY.md)
-- Include steps to reproduce for bug reports
-- Include expected vs. actual behavior
-
-## License
-
-By contributing, you agree that your contributions will be licensed under the MIT License.
+By contributing, you agree to license your contributions under the [MIT License](LICENSE).

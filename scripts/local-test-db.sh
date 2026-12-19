@@ -9,7 +9,7 @@
 #   scripts/local-test-db.sh env     # print DATABASE_URL + JWT_SECRET
 #
 # After `start`:
-#   $(./scripts/local-test-db.sh env)
+#   eval "$(./scripts/local-test-db.sh env)"
 #   cd server && npx prisma migrate deploy && npm test
 set -euo pipefail
 
@@ -17,7 +17,7 @@ NAME="onorm1300-test-pg"
 HOST_PORT=5433
 DB=onorm1300_test
 USER=onorm1300
-PASSWORD=test
+PASSWORD='test'
 
 case "${1:-}" in
   start)
@@ -29,7 +29,7 @@ case "${1:-}" in
         -e POSTGRES_DB="${DB}" \
         -e POSTGRES_USER="${USER}" \
         -e POSTGRES_PASSWORD="${PASSWORD}" \
-        -p "${HOST_PORT}:5432" \
+        -p "127.0.0.1:${HOST_PORT}:5432" \
         postgres:16-alpine >/dev/null
       echo "started ${NAME}"
     fi
@@ -44,7 +44,7 @@ case "${1:-}" in
     exit 1
     ;;
   stop)
-    docker rm -f "${NAME}" 2>/dev/null || true
+    docker rm -fv "${NAME}" 2>/dev/null || true
     echo "removed ${NAME}"
     ;;
   env)

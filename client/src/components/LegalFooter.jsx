@@ -37,12 +37,12 @@ export default function LegalFooter() {
                 </Link>
             </div>
             <p className="mt-2">
-                © {year} {legal.name}
+                © {year} {legal.name==='Ihre Organisation'?'1300.io':legal.name}
                 {release && (
                     <>
                         {' · '}
                         <span title={`Commit: ${release.sha}`} className="font-mono">
-                            v{release.version} · {release.sha.slice(0, 7)}
+                            v{release.version}{release.sha && release.sha !== 'unknown' && ' · '+release.sha.slice(0, 7)}
                         </span>
                     </>
                 )}

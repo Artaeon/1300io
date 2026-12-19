@@ -21,6 +21,7 @@ export interface AppConfig {
   logLevel: LogLevel;
   smtp: SmtpConfig;
   requireEmailVerification: boolean;
+  allowRegistration: boolean;
 }
 
 const rawConfig = {
@@ -42,6 +43,11 @@ const rawConfig = {
   // Opt-in login gate. When true, users cannot log in until they've
   // clicked the verification link. Default off to not break existing
   // deployments or the demo-admin seed flow.
+  // Public sign-up creates inspectors without an organization. Operators
+  // must explicitly enable that model on a deployed installation.
+  allowRegistration: process.env.ALLOW_REGISTRATION === undefined
+    ? process.env.NODE_ENV !== 'production'
+    : process.env.ALLOW_REGISTRATION === 'true',
   requireEmailVerification: process.env.REQUIRE_EMAIL_VERIFICATION === 'true',
 };
 

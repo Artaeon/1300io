@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { asyncHandler } from '../middleware/errorHandler';
-import { authenticateToken, authorizeRoles } from '../middleware/auth';
+import { authenticateToken, requireInstanceAdmin } from '../middleware/auth';
 
 const router = Router();
 
@@ -17,7 +17,7 @@ const router = Router();
 router.get(
   '/',
   authenticateToken,
-  authorizeRoles('ADMIN'),
+  requireInstanceAdmin,
   asyncHandler(async (req, res) => {
     const page = Math.max(1, parseInt(String(req.query.page ?? ''), 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? ''), 10) || 20));

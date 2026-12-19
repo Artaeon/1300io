@@ -1,35 +1,33 @@
+import { randomUUID } from 'node:crypto';
 import { test as base, expect, type Page } from '@playwright/test';
 
-/**
- * Shared Playwright fixtures.
- *
- * uniqueEmail: a random email per test so parallel / repeated runs
- *   don't collide on the User.email unique constraint
- * seedUser: creates a verified ADMIN user directly via the API +
- *   emailVerified flip (in real deployments this would use a seed
- *   script). For e2e coverage of the self-register path, tests go
- *   through /api/auth/register directly.
- */
+// These credentials only exist in the disposable test schema.
+export const admin = {
+  email: 'admin@example.test', password: 'Correct-Horse-Battery-42', name: 'Demo Prüfteam',
+};
 
-export const test = base.extend<{
-  uniqueEmail: string;
-}>({
-  uniqueEmail: async ({}, use) => {
-    const id = Math.random().toString(36).slice(2, 10);
-    await use(`e2e-${id}@test.local`);
-  },
+export const test = base.extend<{ uniqueEmail: string }>({
+  uniqueEmail: async ({}, use) => use(randomUUID() + '@example.test'),
+});
+
+test.beforeEach(async ({ request }) => {
+  const status = await request.get('/api/setup/status');
+  expect(status.ok()).toBe(true);
+  if (!(await status.json()).initialized) {
+    const setup = await request.post('/api/setup/initialize', {
+      data: { admin, organization: { name: 'Demo Wohnbau' } },
+    });
+    expect(setup.status()).toBe(201);
+  }
 });
 
 export { expect };
 
-/**
- * Helper: log in through the UI. Used by tests that want a fresh
- * browser session vs. one already logged-in from setup.
- */
-export async function loginUI(page: Page, email: string, password: string): Promise<void> {
+export async function loginUI(page: Page, email = admin.email, password = admin.password) {
   await page.goto('/login');
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Passwort').fill(password);
+  await page.getByLabel('E-Mail', { exact: true }).fill(email);
+  await page.getByLabel('Passwort', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Einloggen' }).click();
   await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: /Ihre Objekte/ })).toBeVisible();
 }

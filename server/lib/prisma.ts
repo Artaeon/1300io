@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 // multiple clients duplicate connection pools and hit the db's
 // max_connections ceiling under load.
 //
-// In dev (with tsx --watch / nodemon), the module cache is reset on
+// In dev (with tsx watch), the module cache is reset on
 // every reload. Attaching the client to globalThis prevents a new
 // PrismaClient (and a new pool) from being created on every reload.
 declare global {

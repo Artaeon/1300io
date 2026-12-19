@@ -22,9 +22,9 @@ export default function ResetPassword() {
 
     if (!token) {
         return (
-            <div className="min-h-screen flex flex-col bg-gradient-to-b from-blue-50 to-gray-100 dark:from-gray-950 dark:to-gray-900">
+            <div className="min-h-screen flex flex-col bg-white dark:bg-gray-950">
                 <div className="flex-1 flex items-center justify-center p-4">
-                    <div className="hover-lift bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-xl hover:shadow-2xl max-w-sm w-full text-center animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
+                    <div className="bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-sm max-w-sm w-full text-center animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
                         <div className="flex justify-center mb-6">
                             <div className="bg-red-100 dark:bg-red-900/40 p-4 rounded-full">
                                 <AlertTriangle size={40} className="text-red-500 dark:text-red-400" />
@@ -87,13 +87,13 @@ export default function ResetPassword() {
     };
 
     return (
-        <div className="min-h-screen flex flex-col bg-gradient-to-b from-blue-50 to-gray-100 dark:from-gray-950 dark:to-gray-900">
+        <div className="min-h-screen flex flex-col bg-white dark:bg-gray-950">
             <div className="flex-1 flex items-center justify-center p-4">
-                <div className="hover-lift bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-xl hover:shadow-2xl max-w-sm w-full animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
+                <div className="bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-sm max-w-sm w-full animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
                     {success ? (
                         <div className="text-center animate-pop-in">
                             <div className="flex justify-center mb-6">
-                                <div className="bg-gradient-to-br from-green-400 to-emerald-600 p-4 rounded-2xl shadow-lg animate-breathe">
+                                <div className="bg-gradient-to-br from-green-400 to-emerald-600 p-4 rounded-2xl shadow-lg ">
                                     <CheckCircle size={40} className="text-white" />
                                 </div>
                             </div>
@@ -107,7 +107,7 @@ export default function ResetPassword() {
                     ) : (
                         <>
                             <div className="flex justify-center mb-6">
-                                <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl animate-breathe">
+                                <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl ">
                                     <KeyRound size={32} className="text-blue-600 dark:text-blue-400" />
                                 </div>
                             </div>

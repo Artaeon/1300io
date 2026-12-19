@@ -10,8 +10,7 @@ async function main(): Promise<void> {
 
   if (!email || !password) {
     console.error('Error: ADMIN_EMAIL and ADMIN_PASSWORD environment variables are required.');
-    console.error('Set them in your .env file or pass them directly:');
-    console.error('  ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=strongpassword tsx seed_user.ts');
+    console.error('Provide them in a private environment before running npm run db:seed:admin.');
     process.exit(1);
   }
 
@@ -34,11 +33,13 @@ async function main(): Promise<void> {
         password: hashedPassword,
         name,
         role: 'ADMIN',
+        // This is a trusted operator bootstrap, equivalent to first-run setup.
+        emailVerified: true,
       },
     });
-    console.log(`Created admin user: ${email}`);
+    console.log('Created admin user.');
   } else {
-    console.log(`User ${email} already exists.`);
+    console.log('User already exists. No changes were made.');
   }
 }
 

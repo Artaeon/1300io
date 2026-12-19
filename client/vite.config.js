@@ -31,18 +31,18 @@ export default defineConfig(({ mode }) => ({
     },
   },
   server: {
-    host: true,
+    host: 'localhost',
     port: 5173,
     watch: {
       usePolling: true
     },
     proxy: {
       '/api': {
-        target: process.env.VITE_API_TARGET || 'http://localhost:3000',
+        target: process.env.VITE_API_TARGET || 'http://127.0.0.1:3000',
         changeOrigin: true,
       },
       '/uploads': {
-        target: process.env.VITE_API_TARGET || 'http://localhost:3000',
+        target: process.env.VITE_API_TARGET || 'http://127.0.0.1:3000',
         changeOrigin: true,
       }
     }

@@ -123,11 +123,11 @@ export default function UserManagement() {
             ) : (
                 <div className="hover-lift bg-white dark:bg-gray-900 rounded-2xl shadow-sm hover:shadow-lg overflow-hidden ring-1 ring-gray-200/60 dark:ring-gray-800/60">
                     <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
+                        <table className="user-grid w-full text-sm">
                             <thead className="bg-gray-50 dark:bg-gray-800/50 border-b border-gray-100 dark:border-gray-800">
                                 <tr>
                                     <th className="text-left px-4 py-3 font-semibold text-gray-600 dark:text-gray-400">Name</th>
-                                    <th className="text-left px-4 py-3 font-semibold text-gray-600 dark:text-gray-400">Email</th>
+                                    <th className="text-left px-4 py-3 font-semibold text-gray-600 dark:text-gray-400">E-Mail</th>
                                     <th className="text-left px-4 py-3 font-semibold text-gray-600 dark:text-gray-400">Rolle</th>
                                     <th className="text-right px-4 py-3 font-semibold text-gray-600 dark:text-gray-400">Aktionen</th>
                                 </tr>
@@ -143,10 +143,10 @@ export default function UserManagement() {
                                             </span>
                                         </td>
                                         <td className="px-4 py-3 text-right">
-                                            <button onClick={() => openEdit(user)} className="text-gray-400 dark:text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 p-1">
+                                            <button aria-label={user.name + " bearbeiten"} onClick={() => openEdit(user)} className="text-gray-400 dark:text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 p-1">
                                                 <Pencil size={16} />
                                             </button>
-                                            <button onClick={() => setDeleteConfirm(user.id)} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1 ml-1">
+                                            <button aria-label={user.name + " löschen"} onClick={() => setDeleteConfirm(user.id)} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1 ml-1">
                                                 <Trash2 size={16} />
                                             </button>
                                         </td>
@@ -182,7 +182,7 @@ export default function UserManagement() {
                         />
                     </div>
                     <div>
-                        <label htmlFor="user-email" className="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-1">Email</label>
+                        <label htmlFor="user-email" className="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-1">E-Mail</label>
                         <input
                             id="user-email"
                             type="email"

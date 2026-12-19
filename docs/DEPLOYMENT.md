@@ -1,123 +1,88 @@
 # Deployment
 
-This document describes the production deployment model. Dev setup is in the root [README.md](../README.md).
+Use this guide for a single-host installation with a TLS reverse proxy. For local development, start with the [README](../README.md). [Production Compose](../docker-compose.prod.yml) runs PostgreSQL, an Express API and a static React client served by nginx.
 
-## Architecture
+## 1. Prepare the host
 
-- **server** (Node.js / Express, PostgreSQL via Prisma) — REST API at `/api/*`
-- **client** (React / Vite, static build) — served by nginx which also reverse-proxies `/api/` and `/uploads/` to the server
-- **db** (PostgreSQL 16) — persistent volume `db-data`
-- **uploads** — persistent volume `uploads-data` mounted at `/data/uploads` in the server container
+Install Docker Engine and Docker Compose. Point the public hostname at the host and prepare a TLS certificate. Initially restrict the site to the operator. **The first person to complete setup becomes the administrator.**
 
-All three services are defined in [`docker-compose.prod.yml`](../docker-compose.prod.yml).
+The frontend listens on the host's loopback interface at `127.0.0.1:8080`. It proxies `/api/` and authenticated `/uploads/` requests to the server. The API also listens on `127.0.0.1:3000` for local checks. PostgreSQL has no published port.
 
-## Prerequisites
+If upgrading from a version that published port 80, change the outer proxy's upstream to `127.0.0.1:8080`. Keep both container ports private.
 
-- Docker Engine 24+ with `docker compose` plugin
-- A host with 2 vCPU, 4 GB RAM, 20 GB SSD minimum
-- A domain name pointing at the host
-- A reverse proxy in front (nginx, Caddy, Traefik) terminating TLS — the compose file does **not** terminate TLS itself
+## 2. Configure the build and runtime
 
-## Configuration
-
-Copy `.env.example` to `.env` and fill in:
-
-| Variable | Required | Notes |
-| --- | --- | --- |
-| `JWT_SECRET` | yes | 32+ chars. `openssl rand -base64 32` |
-| `POSTGRES_PASSWORD` | yes | Generate, store in a secret manager |
-| `POSTGRES_USER`, `POSTGRES_DB` | no | Defaults `onorm1300` / `onorm1300` |
-| `FRONTEND_URL` | yes | The public HTTPS origin, e.g. `https://app.example.com` |
-| `METRICS_TOKEN` | yes | Bearer token required for `/metrics` in production |
-| `SENTRY_DSN` | optional | Error tracking. Install `@sentry/node` to enable |
-| `VITE_SENTRY_DSN` | optional | Client-side Sentry |
-| `VITE_LEGAL_NAME` | yes | Legal name shown on the imprint and footer |
-| `VITE_LEGAL_ADDRESS` | yes | Postal address; use `|` to separate displayed lines |
-| `VITE_LEGAL_EMAIL` | yes | Public legal and privacy contact address |
-| `VITE_LEGAL_PHONE` | optional | Telephone number; omitted when blank |
-
-`NODE_ENV=production` is set in the compose file — don't override it.
-
-## First-time deploy
+From a clean checkout, create a private configuration file **on first installation only**.
 
 ```bash
-# 1. Build images locally (or pull from ghcr.io after a tagged release)
-docker compose -f docker-compose.prod.yml build
+umask 077
+cp -n .env.example .env
+chmod 600 .env
+```
 
-# 2. Start db first and wait for it to become healthy
-docker compose -f docker-compose.prod.yml up -d db
-docker compose -f docker-compose.prod.yml ps
+Compose reads `.env` at the repository root for interpolation and passes it to the API service. Using `--env-file` alone does not replace that service's `env_file` setting. Do not commit the file, paste expanded Compose output into issues or include the file in an image.
 
-# 3. Start everything. The server container runs `prisma migrate deploy`
-#    as its entrypoint, so the schema is created/updated on startup.
-docker compose -f docker-compose.prod.yml up -d
+| Setting | Operator action |
+| --- | --- |
+| `POSTGRES_PASSWORD` | Generate a unique URL-safe value, for example with `openssl rand -hex 32`. Compose inserts it into the database URL. |
+| `POSTGRES_USER`, `POSTGRES_DB` | Default to `onorm1300`. Use URL-safe identifiers. |
+| `JWT_SECRET`, `METRICS_TOKEN` | Generate two independent random values. Both are required in production. |
+| `FRONTEND_URL` | Exact public HTTPS origin without a trailing slash, e.g. `https://app.example.org`. Used for links, QR codes and origin checks. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Configure a working sender for verification and password reset. Without SMTP, no mail is delivered. |
+| `ALLOW_REGISTRATION` | Leave false for private installations. Public sign-up creates unassigned inspectors who share the unassigned property scope. Production defaults to closed registration. |
+| `REQUIRE_EMAIL_VERIFICATION` | Enable after confirming the mail path. Browser setup marks its initial operator account as verified. |
+| `VITE_LEGAL_NAME`, `VITE_LEGAL_ADDRESS`, `VITE_LEGAL_EMAIL`, `VITE_LEGAL_PHONE` | Use only approved public operator information. Separate address lines with a vertical bar (&#124;). Telephone is optional. Rebuild the client after any change. |
 
-# 4. Seed the checklist and create an initial admin user
+Compose supplies `NODE_ENV=production`, `DATABASE_URL` and `UPLOAD_DIR=/data/uploads`. Leave `PORT=3000`. The client build takes only the listed public legal fields. The [release workflow](../.github/workflows/release.yml) creates generic images without these site-specific fields. Build your own client to publish the intended operator information.
+
+## 3. Start the services
+
+```bash
+docker compose -f docker-compose.prod.yml config --quiet
+docker compose -f docker-compose.prod.yml up -d --build --wait
 docker compose -f docker-compose.prod.yml exec server npm run db:seed
-docker compose -f docker-compose.prod.yml exec -e ADMIN_EMAIL=you@example.com \
-  -e ADMIN_PASSWORD='<at-least-12-chars-Mixed-case-with-digits>' \
-  -e ADMIN_NAME='Initial Administrator' \
-  server npm run db:seed:admin
+docker compose -f docker-compose.prod.yml ps
 ```
 
-## Releases via GHCR
+The server applies pending migrations at startup. The seed initializes the sample checklist only if the catalog is empty. It creates no users or properties. Review each checklist and adapt the scope to each property before field use.
 
-`v*.*.*` tags trigger [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds and pushes `ghcr.io/<owner>/<repo>/{server,client}`.
+## 4. Connect the TLS proxy and finish setup
 
-To deploy a tag instead of building locally, point the compose file at the registry image:
-
-```yaml
-server:
-  image: ghcr.io/artaeon/1300io/server:1.2.3
-  # build: ... (remove or comment)
-```
-
-## Updates
-
-```bash
-git pull --tags
-docker compose -f docker-compose.prod.yml pull   # if using ghcr images
-docker compose -f docker-compose.prod.yml up -d --no-deps server client
-```
-
-Migrations are applied automatically by the server entrypoint. If a migration is destructive (a column drop, a type change), run it in a maintenance window and take a backup first.
-
-## Backups
-
-`scripts/backup.sh [output-dir]` dumps the db and tars `/data/uploads`. See [RUNBOOK.md](RUNBOOK.md) for scheduling and restore.
-
-## Monitoring
-
-- `/healthz` — liveness (always 200)
-- `/readyz` — readiness (checks DB)
-- `/metrics` — Prometheus format, Bearer-token protected in prod
-
-## Secrets
-
-**Do not keep production `.env` files on developer laptops.** Options, in order of preference:
-1. A secrets manager (AWS Secrets Manager, GCP Secret Manager, HashiCorp Vault) that injects env vars at container start
-2. Docker secrets (`docker compose` supports `secrets:` blocks) for passwords / API keys
-3. `.env` on the production host with 0600 perms, never pushed to source control (already in `.gitignore`)
-
-## TLS
-
-Run a reverse proxy in front that terminates TLS. Minimum nginx example:
+Configure the outer proxy to **replace** incoming forwarding headers. Keep the existing operator-only access restriction in effect during setup. This example shows the application location inside an HTTPS nginx server block.
 
 ```nginx
-server {
-  listen 443 ssl http2;
-  server_name app.example.com;
-  ssl_certificate     /etc/letsencrypt/live/app.example.com/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/app.example.com/privkey.pem;
-
-  location / {
-    proxy_pass http://127.0.0.1:80;
+location / {
+    proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Real-IP $remote_addr;
-  }
+    proxy_set_header X-Forwarded-For $remote_addr;
+    client_max_body_size 12m;
+    # Reset and verification URLs carry tokens in their query strings.
+    access_log off;
 }
 ```
 
-`X-Forwarded-Proto: https` is critical — the app uses it to decide whether to redirect to HTTPS and to emit the HSTS header.
+Redirect HTTP traffic to HTTPS at the edge. Restrict access to error logs and exclude sensitive URLs, headers, photos and request bodies from external logging systems.
+
+Open `/setup` on the configured HTTPS origin. Create the first organization and its administrator. Confirm that `/api/setup/status` returns `{"initialized":true}` before removing the setup restriction.
+
+For a deliberately instance-wide administrator, the runtime image also includes `node dist/seed_user.js`. This creates an administrator **without an organization**. Supply `ADMIN_EMAIL`, `ADMIN_PASSWORD` and optionally `ADMIN_NAME` from a secret manager to that one process. Do not store an administrator password in the permanent service environment. Creating this account first disables the browser setup flow.
+
+## 5. Verify the installation
+
+- Check readiness from the host with `curl --fail -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/readyz`. The expected response contains `"status":"ready"`. Liveness is available at `/healthz`. Local `/metrics` requires a bearer token in production.
+- Sign in through the public origin while access is still restricted. Check the operator details, mail delivery, authenticated photo upload and PDF export using synthetic data on staging.
+- Test restoring both named volumes' data, `db-data` and `uploads-data`. Agree on retention, deletion, device access and backup procedures. Review the supplied legal pages for this deployment.
+- Check browser support for IndexedDB on field devices. Wait for synchronization before handing a device to another person.
+
+## Upgrading an existing installation
+
+1. Test the upgrade against a disposable copy. Arrange a maintenance window, finish synchronization on active devices and pause writes. Keep the previous application revision and configuration.
+2. Back up PostgreSQL and uploads together with [the backup script](../scripts/backup.sh). Verify readability and restore into a separate environment. Keep the files outside the checkout.
+3. Check out the reviewed revision. Run `docker compose -f docker-compose.prod.yml up -d --build --wait` and repeat the checks above. Avoid serving mixed versions of the API and client.
+4. Inspect previous reports and open defects before reopening access. Rolling back a schema change may require restoring both backups and the previous code.
+
+The [inspection snapshot migration](../server/prisma/migrations/20261219090000_inspection_snapshots/migration.sql) freezes the best available checklist and property information at upgrade time. It cannot reconstruct earlier edits to those records. The migration logs and reverses provisional defect-register changes made by legacy drafts. The draft answers remain available. Review legacy drafts for completeness before finalizing them.
+
+See the [runbook](RUNBOOK.md) for operational procedures and the [security policy](../SECURITY.md) for private reporting.

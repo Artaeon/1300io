@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import type { Prisma } from '@prisma/client';
 import prisma from './lib/prisma';
 import logger from './logger';
 
@@ -23,9 +24,9 @@ export interface AuditEntry {
   newData?: unknown;
 }
 
-export async function createAuditEntry(entry: AuditEntry): Promise<void> {
+export async function createAuditEntry(entry: AuditEntry, tx?: Prisma.TransactionClient): Promise<void> {
   try {
-    await prisma.auditLog.create({
+    await (tx ?? prisma).auditLog.create({
       data: {
         action: entry.action,
         entityType: entry.entityType,
@@ -38,7 +39,8 @@ export async function createAuditEntry(entry: AuditEntry): Promise<void> {
       },
     });
   } catch (error) {
-    // Audit logging should never break the main operation.
+    // A transactional inspection change must never commit without its audit record.
+    if (tx) throw error;
     logger.error('Failed to create audit entry', {
       error: error instanceof Error ? error.message : String(error),
     });

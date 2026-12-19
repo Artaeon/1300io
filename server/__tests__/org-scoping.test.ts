@@ -52,6 +52,9 @@ beforeAll(async () => {
     .send({ address: 'B1', owner_name: 'Owner B', units_count: 7 });
   orgBPropertyId = propB.body.id;
 
+  await prisma.checklistCategory.create({
+    data: { name: 'Test', items: { create: [{ text: 'Example item' }] } },
+  });
   // Inspections on each
   await request(app)
     .post('/api/inspections')
@@ -62,6 +65,7 @@ beforeAll(async () => {
     .post('/api/inspections')
     .set('Authorization', `Bearer ${orgBToken}`)
     .send({ propertyId: orgBPropertyId, inspectorName: 'Bob' });
+  expect(insB.status).toBe(201);
   orgBInspectionId = insB.body.id;
 });
 
@@ -154,5 +158,86 @@ describe('Organization isolation', () => {
       .set('Authorization', `Bearer ${orgAToken}`);
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(orgAPropertyId);
+  });
+});
+
+describe('Inspection photo attachments', () => {
+  it('only accepts private, authorized uploads and embeds the attached image in a completed report', async () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const res = await request(app)
+      .post('/api/upload')
+      .set('Authorization', `Bearer ${orgBToken}`)
+      .attach('photo', png, { filename: 'fixture.png', contentType: 'image/png' })
+      .expect(200);
+    const photoUrl = res.body.url;
+    const fetchPhoto = (token: string) => request(app).get(photoUrl).set('Authorization', `Bearer ${token}`);
+    await fetchPhoto(orgAToken).expect(404);
+    await fetchPhoto(orgBToken).expect(200);
+
+    const draftA = await prisma.inspection.findFirstOrThrow({ where: { property_id: orgAPropertyId } });
+    const item = await prisma.checklistItem.findFirstOrThrow();
+    const savePhoto = (id: number, token: string) => request(app)
+      .post(`/api/inspections/${id}/results`).set('Authorization', `Bearer ${token}`)
+      .send({ checklistItemId: item.id, status: 'DEFECT', findings: [{ photoUrl }] });
+    await savePhoto(draftA.id, orgAToken).expect(400);
+    await savePhoto(orgBInspectionId, orgBToken).expect(201);
+    await savePhoto(orgBInspectionId, orgBToken).expect(200);
+    await request(app).post(`/api/inspections/${orgBInspectionId}/complete`)
+      .set('Authorization', `Bearer ${orgBToken}`).expect(200);
+
+    await fetchPhoto(orgAToken).expect(404);
+    await fetchPhoto(orgBToken).expect(200);
+    await savePhoto(draftA.id, orgAToken).expect(400);
+    const pdf = await request(app).get(`/api/inspections/${orgBInspectionId}/pdf`)
+      .set('Authorization', `Bearer ${orgBToken}`).buffer(true)
+      .parse((response, cb) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (c: Buffer) => chunks.push(c));
+        response.on('end', () => cb(null, Buffer.concat(chunks)));
+      }).expect(200);
+    expect((pdf.body as Buffer).toString('latin1')).toContain('/Subtype /Image');
+  });
+});
+
+describe('Account and directory scope', () => {
+  it('restores a minimal account, without credentials or email', async () => {
+    const profile = await request(app).get('/api/users/me').set('Authorization', 'Bearer ' + orgAToken);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({id:expect.any(Number), name:'MgrA', role:'MANAGER', organizationId:expect.any(Number)});
+  });
+
+  it('keeps new users and administrative actions within their organization', async () => {
+    const org = await prisma.organization.findFirstOrThrow({where:{name:'Alpha'}});
+    const other = await prisma.user.findFirstOrThrow({where:{name:'MgrB'}});
+    const email = 'admin-alpha@example.org';
+    await prisma.user.create({data:{email,name:'Test Admin',password:other.password,role:'ADMIN', organizationId:org.id}});
+    const login = await request(app).post('/api/auth/login').send({email,password:STRONG_PW});
+    const auth = { Authorization: 'Bearer '+login.body.token };
+    const people = await request(app).get('/api/users').set(auth).expect(200);
+    expect(people.body).toHaveLength(2);
+    expect(people.body.every((u:{organizationId:number})=>u.organizationId===org.id)).toBe(true);
+    const orgs = await request(app).get('/api/organizations').set(auth).expect(200);
+    expect(orgs.body).toHaveLength(1);
+    await request(app).get('/api/audit-logs').set(auth).expect(403);
+    await request(app).put('/api/organizations/'+other.organizationId).set(auth).send({name:'Other'}).expect(404);
+    await request(app).delete('/api/organizations/'+other.organizationId+'/users/'+other.id).set(auth).expect(403);
+    await request(app).delete('/api/users/'+other.id).set(auth).expect(404);
+    const newUser = await request(app).post('/api/users').set(auth).send({
+      email:'team@example.org', name:'Team',role:'INSPECTOR',password:STRONG_PW
+    }).expect(201);
+    expect((await prisma.user.findUniqueOrThrow({where:{id:newUser.body.id}})).organizationId).toBe(org.id);
+  });
+
+  it('does not expose organization properties in unassigned user lists',async()=>{
+    const email='no-team@example.org';
+    const user=await prisma.user.findFirstOrThrow({where:{name:'MgrA'}});
+    await prisma.user.create({data:{email,name:'Test User',role:'INSPECTOR',password:user.password}});
+    const login=await request(app).post('/api/auth/login').send({email,password:STRONG_PW});
+    const list=await request(app).get('/api/properties').set('Authorization','Bearer '+login.body.token).expect(200);
+    expect(list.body.total).toBe(0);
+    expect(list.body.unfilteredTotal).toBe(0);
   });
 });

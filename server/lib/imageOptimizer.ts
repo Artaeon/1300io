@@ -1,31 +1,11 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import logger from '../logger';
+import sharp from 'sharp';
 
 const MAX_DIMENSION = 2048;
 const JPEG_QUALITY = 85;
 
-type SharpFactory = (input: string, opts?: { failOn?: 'none' | 'warning' | 'error' }) => SharpPipeline;
-
-interface SharpPipeline {
-  rotate(): SharpPipeline;
-  resize(opts: { width: number; height: number; fit: string; withoutEnlargement: boolean }): SharpPipeline;
-  jpeg(opts: { quality: number; mozjpeg?: boolean }): SharpPipeline;
-  png(opts: { compressionLevel: number }): SharpPipeline;
-  webp(opts: { quality: number }): SharpPipeline;
-  toFile(path: string): Promise<unknown>;
-}
-
-let sharp: SharpFactory | null = null;
-try {
-  sharp = require('sharp') as SharpFactory;
-} catch {
-  logger.warn('sharp not installed; uploaded images will not be resized');
-}
-
 export async function optimize(filePath: string): Promise<void> {
-  if (!sharp) return;
-
   const ext = path.extname(filePath).toLowerCase();
   const tmpPath = `${filePath}.opt${ext}`;
 
@@ -49,11 +29,7 @@ export async function optimize(filePath: string): Promise<void> {
 
     await pipeline.toFile(tmpPath);
     await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    logger.error('Image optimization failed', {
-      filePath,
-      error: err instanceof Error ? err.message : String(err),
-    });
+  } catch {
     try {
       await fs.unlink(tmpPath);
     } catch {

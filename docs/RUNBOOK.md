@@ -10,7 +10,9 @@ Operational procedures for 1300.io production. Read end-to-end once, then refer 
 | `GET /readyz` | Readiness. DB reachable. | `200 {"status":"ready","db":"connected"}` |
 | `GET /metrics` | Prometheus scrape | `200 text/plain`, needs `Authorization: Bearer $METRICS_TOKEN` in prod |
 
-Point your load balancer at `/healthz` for traffic gating and `/readyz` for deploy-ready checks.
+These paths are on the API, accessible on the host at `127.0.0.1:3000`.
+Send `X-Forwarded-Proto: https` for direct, trusted loopback checks in production.
+The public frontend does not proxy these paths. See [deployment](DEPLOYMENT.md).
 
 ## Logs
 
@@ -26,7 +28,7 @@ Ship to a log aggregator (Loki, ELK, Datadog) by pointing the Docker log driver 
 ## Tracing an error
 
 1. Get the `requestId` from the user (it's in the error response body).
-2. `docker compose logs server | grep <requestId>` — everything that request did will share the id.
+2. Filter `docker compose -f docker-compose.prod.yml logs server` privately by that ID. Do not post raw logs or request IDs in public issues.
 3. If Sentry is configured, cross-reference by request id in the Sentry event metadata.
 
 ## Metrics
@@ -51,7 +53,7 @@ Suggested alert seeds:
 Recommended cron on the host:
 ```cron
 # Every 6h
-0 */6 * * * /opt/1300io/scripts/backup.sh /var/backups/1300io
+0 */6 * * * cd /opt/1300io && ./scripts/backup.sh /var/backups/1300io
 # Daily cleanup, keep 30 days
 15 3 * * * find /var/backups/1300io -type f -mtime +30 -delete
 # Nightly sync to object storage (example: rclone)
@@ -72,7 +74,7 @@ docker compose -f docker-compose.prod.yml exec server npx prisma migrate deploy
 
 ## Rotating JWT_SECRET
 
-Rotating `JWT_SECRET` invalidates all active access tokens (users get 401) and all refresh tokens (users must log in again). Schedule during low traffic.
+Rotating `JWT_SECRET` invalidates signed access tokens. Refresh tokens live in PostgreSQL and may still grant a new session. To end existing sessions, coordinate a separate revocation of refresh tokens. Schedule during low traffic.
 
 ```bash
 # Set the new value in your secrets manager / .env, then:
@@ -99,17 +101,13 @@ docker compose -f docker-compose.prod.yml up -d server
 
 ```bash
 # Prisma migration status
-docker compose exec server npx prisma migrate status
+docker compose -f docker-compose.prod.yml exec server npx prisma migrate status
 
 # Manual migration apply (normally automatic on startup)
-docker compose exec server npx prisma migrate deploy
+docker compose -f docker-compose.prod.yml exec server npx prisma migrate deploy
 
-# Create additional admin
-docker compose exec -e ADMIN_EMAIL=... -e ADMIN_PASSWORD=... -e ADMIN_NAME=... \
-  server node seed_user.js
-
-# Reset checklist to defaults
-docker compose exec server node prisma/seed.js
+# Initialize the checklist only when the catalog is empty
+docker compose -f docker-compose.prod.yml exec server npm run db:seed
 ```
 
 ## Common failures
@@ -118,8 +116,8 @@ docker compose exec server node prisma/seed.js
 
 The server container is unhealthy. Check:
 ```bash
-docker compose ps
-docker compose logs server --tail=100
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs server --tail=100
 ```
 If the server failed on boot, likely causes: bad `DATABASE_URL`, missing `JWT_SECRET`, or the db container still starting (healthcheck timeout).
 
@@ -131,7 +129,7 @@ Db container is down, or `DATABASE_URL` points at the wrong host. In the compose
 
 Uploads grow unbounded. Inspect:
 ```bash
-docker compose exec server du -sh /data/uploads
+docker compose -f docker-compose.prod.yml exec server du -sh /data/uploads
 ```
 The image optimizer (`sharp`) caps new uploads at 2048 px but historical originals may predate it. If needed, re-process the directory offline.
 

@@ -20,6 +20,7 @@ import { globalLimiter, loginLimiter } from './middleware/rateLimiters';
 import { checkLockout } from './middleware/accountLockout';
 import { uploadDir } from './middleware/uploadHandler';
 import { authenticateToken } from './middleware/auth';
+import { mayReadImage } from './lib/photos';
 
 import * as sentry from './observability/sentry';
 import { metricsMiddleware, metricsHandler } from './observability/metrics';
@@ -76,6 +77,13 @@ app.use(express.json({ limit: '1mb' }));
 app.use(
   '/uploads',
   authenticateToken,
+  asyncHandler(async (req, res, next) => {
+    if (!await mayReadImage('/uploads' + req.path, req.user)) {
+      res.status(404).json({ error: 'Photo not found' });
+      return;
+    }
+    next();
+  }),
   express.static(uploadDir, {
     dotfiles: 'deny',
     fallthrough: false,
@@ -190,7 +198,10 @@ app.use(errorHandler);
 
 // --- Start server ---
 if (require.main === module) {
-  const server = app.listen(config.port, () => {
+  // The first browser to run setup can claim an empty installation.
+  // Local development stays private unless a container needs a network interface.
+  const host = process.env.API_BIND_HOST || (isProduction ? '0.0.0.0' : '127.0.0.1');
+  const server = app.listen(config.port, host, () => {
     logger.info(`1300.io API running on port ${config.port} (${config.nodeEnv})`);
   });
 

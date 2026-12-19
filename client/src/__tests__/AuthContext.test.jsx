@@ -38,6 +38,19 @@ describe('AuthContext', () => {
     expect(screen.getByTestId('token').textContent).toBe('existing-token');
   });
 
+  it('restores the authenticated identity on page reload', async () => {
+    localStorage.setItem('token', 'existing-token');
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ id: 8, role: 'ADMIN', name: 'Team' }),
+    });
+    await act(async () => { render(wrap(<TestComponent />)); });
+    expect(global.fetch).toHaveBeenCalledWith('/api/users/me', expect.objectContaining({
+      headers: { Authorization: 'Bearer existing-token' },
+    }));
+    expect(JSON.parse(screen.getByTestId('user').textContent)).toMatchObject({ id: 8, role: 'ADMIN' });
+    expect(localStorage.getItem('user')).toBeNull();
+  });
+
   it('should clear user and token on logout', async () => {
     localStorage.setItem('token', 'existing-token');
     render(wrap(<TestComponent />));

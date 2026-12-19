@@ -1,17 +1,11 @@
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
-import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 
 const prisma = new PrismaClient();
-
-const testUploadDir = path.resolve(process.env.UPLOAD_DIR || './test-uploads');
-if (!fs.existsSync(testUploadDir)) {
-  fs.mkdirSync(testUploadDir, { recursive: true });
-}
 
 let app: import('express').Express;
 let authToken: string;
@@ -70,10 +64,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.$disconnect();
-  // Clean up test uploads
-  if (fs.existsSync(testUploadDir)) {
-    fs.rmSync(testUploadDir, { recursive: true, force: true });
-  }
 });
 
 describe('Health Endpoints', () => {
@@ -98,6 +88,20 @@ describe('Health Endpoints', () => {
 });
 
 describe('Authentication', () => {
+  it('disables public inspector sign-up when registration is closed', async () => {
+    const { config } = await import('../config');
+    const original = config.allowRegistration;
+    try {
+      config.allowRegistration = false;
+      await request(app).post('/api/auth/register')
+        .send({ name: 'Team', email: 'closed@example.org', password: 'Bright!Mountain-710' })
+        .expect(403);
+      expect(await prisma.user.count({ where: { email: 'closed@example.org' } })).toBe(0);
+    } finally {
+      config.allowRegistration = original;
+    }
+  });
+
   it('POST /api/auth/register should create a new user', async () => {
     const res = await request(app)
       .post('/api/auth/register')
@@ -494,6 +498,24 @@ describe('Inspections', () => {
     expect(typeof res.body.isComplete).toBe('boolean');
   });
 
+  it('POST /api/inspections/:id/complete requires every frozen item', async () => {
+    await request(app)
+      .post(`/api/inspections/${testInspectionId}/complete`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .expect(409);
+    const validation = await request(app)
+      .get(`/api/inspections/${testInspectionId}/validate`)
+      .set('Authorization', `Bearer ${authToken}`);
+    expect(validation.body.isComplete).toBe(false);
+    for (const item of validation.body.skippedItems) {
+      await request(app)
+        .post(`/api/inspections/${testInspectionId}/results`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ checklistItemId: item.id, status: 'NOT_APPLICABLE' })
+        .expect(201);
+    }
+  });
+
   it('POST /api/inspections/:id/complete should mark as completed', async () => {
     const res = await request(app)
       .post(`/api/inspections/${testInspectionId}/complete`)
@@ -558,7 +580,7 @@ describe('Defect Tracking', () => {
     defectInspectionId = inspRes.body.id;
   });
 
-  it('should auto-create DefectTracking when DEFECT result is saved', async () => {
+  it('keeps new findings provisional while a draft is open', async () => {
     await request(app)
       .post(`/api/inspections/${defectInspectionId}/results`)
       .set('Authorization', `Bearer ${authToken}`)
@@ -567,8 +589,7 @@ describe('Defect Tracking', () => {
     const defects = await prisma.defectTracking.findMany({
       where: { property_id: defectPropertyId, checklist_item_id: defectItemId }
     });
-    expect(defects.length).toBe(1);
-    expect(defects[0].status).toBe('OPEN');
+    expect(defects).toEqual([]);
   });
 
   it('should not duplicate DefectTracking for same item', async () => {
@@ -578,18 +599,22 @@ describe('Defect Tracking', () => {
       .set('Authorization', `Bearer ${authToken}`)
       .send({ checklistItemId: defectItemId, status: 'DEFECT', comment: 'Noch da' });
 
+    const second = await prisma.checklistItem.findFirstOrThrow({ where: { id: { not: defectItemId } } });
+    await request(app)
+      .post(`/api/inspections/${defectInspectionId}/results`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ checklistItemId: second.id, status: 'OK' }).expect(201);
+    await request(app)
+      .post(`/api/inspections/${defectInspectionId}/complete`)
+      .set('Authorization', `Bearer ${authToken}`).expect(200);
     const defects = await prisma.defectTracking.findMany({
       where: { property_id: defectPropertyId, checklist_item_id: defectItemId, status: 'OPEN' }
     });
     expect(defects.length).toBe(1);
   });
 
-  it('should auto-resolve DefectTracking when OK result is saved', async () => {
-    // Complete the first inspection
-    await request(app)
-      .post(`/api/inspections/${defectInspectionId}/complete`)
-      .set('Authorization', `Bearer ${authToken}`);
-
+  it('requires explicit resolution at completion, never on a draft OK', async () => {
+    const open = await prisma.defectTracking.findFirstOrThrow({ where: { property_id: defectPropertyId } });
     // Create a new inspection
     const inspRes = await request(app)
       .post('/api/inspections')
@@ -601,7 +626,16 @@ describe('Defect Tracking', () => {
     await request(app)
       .post(`/api/inspections/${newInspId}/results`)
       .set('Authorization', `Bearer ${authToken}`)
-      .send({ checklistItemId: defectItemId, status: 'OK' });
+      .send({ checklistItemId: defectItemId, status: 'OK', resolvedDefectIds: [open.id] }).expect(201);
+    expect((await prisma.defectTracking.findUniqueOrThrow({ where: { id: open.id } })).status).toBe('OPEN');
+    const second = await prisma.checklistItem.findFirstOrThrow({ where: { id: { not: defectItemId } } });
+    await request(app)
+      .post(`/api/inspections/${newInspId}/results`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ checklistItemId: second.id, status: 'OK' }).expect(201);
+    await request(app)
+      .post(`/api/inspections/${newInspId}/complete`)
+      .set('Authorization', `Bearer ${authToken}`).expect(200);
 
     const defects = await prisma.defectTracking.findMany({
       where: { property_id: defectPropertyId, checklist_item_id: defectItemId }
@@ -929,7 +963,7 @@ describe('Organization Management', () => {
     expect(updatedUser.organizationId).toBeNull();
   });
 
-  it('DELETE /api/organizations/:id should delete and unlink members', async () => {
+  it('DELETE /api/organizations/:id should delete an empty organization', async () => {
     const res = await request(app)
       .delete(`/api/organizations/${testOrgId}`)
       .set('Authorization', `Bearer ${authToken}`);

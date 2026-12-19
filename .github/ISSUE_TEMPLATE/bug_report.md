@@ -6,7 +6,9 @@ labels: bug
 assignees: ''
 ---
 
-## Was ist passiert
+> Dieser Bericht ist öffentlich. Verwende erfundene Daten. Sicherheitsprobleme bitte [vertraulich melden](https://github.com/Artaeon/1300io/security/policy).
+
+## Was ist passiert?
 
 <!-- Klare, knappe Beschreibung des Fehlers. -->
 
@@ -27,11 +29,8 @@ assignees: ''
 - Browser + Version (falls UI):
 - Betriebssystem:
 
-## Request-ID (falls bekannt)
+## Beispiel (optional)
 
-<!-- Fehlerresponses enthalten eine `requestId`, die das Serverlog direkt
-     findbar macht. Einfach kopieren und hier einfügen. -->
-
-## Screenshots / Logs
-
-<!-- Sensible Daten (E-Mails, Passwörter, Tokens) vor dem Posten entfernen. -->
+<!-- Nur mit Testdaten nachstellen. Keine Produktionsprotokolle, Ausweise,
+     Objektfotos, Berichte, Adressen, QR-Codes oder Zugangsdaten hochladen.
+     Ein Screenshot aus einer leeren Testinstallation genügt. -->

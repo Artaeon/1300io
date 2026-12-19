@@ -66,9 +66,15 @@ export default function Datenschutz() {
                         <section>
                             <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-2">5. Speicherdauer</h2>
                             <p>
-                                Prüfprotokolle werden gemäß gesetzlicher Aufbewahrungspflichten für
-                                mindestens 10 Jahre gespeichert. Benutzerkonten können auf Anfrage
-                                gelöscht werden.
+                                Die Betreiberorganisation legt die Fristen für Prüfprotokolle, Fotos und
+                                Kontodaten fest. Die Anwendung löscht abgeschlossene Prüfungen nicht automatisch.
+                            </p>
+                            <p className="mt-2">
+                                Dieser Browser speichert Anmeldedaten zur Sitzung und die Darstellungseinstellung.
+                                Bei Verbindungsproblemen bleiben ausstehende Prüfantworten und Fotos lokal
+                                in der Browserdatenbank (IndexedDB), bis sie übertragen oder der Entwurf
+                                verworfen wird. Auf gemeinsam genutzten Geräten vor der Abmeldung
+                                den Abgleich abwarten.
                             </p>
                         </section>
 

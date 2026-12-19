@@ -31,7 +31,7 @@ afterAll(async () => {
 });
 
 describe('End-to-end inspector happy path', () => {
-  it('runs from empty DB to signed PDF report', async () => {
+  it('runs from empty DB to PDF report with signature fields', async () => {
     // 1. Register. registerSchema enforces the password policy.
     const reg = await request(app)
       .post('/api/auth/register')

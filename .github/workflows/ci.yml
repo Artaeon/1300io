@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   server-lint-and-test:
     name: Server - Lint & Test
@@ -52,6 +55,21 @@ jobs:
       - name: Apply migrations
         working-directory: server
         run: npx prisma migrate deploy
+
+      - name: Check that the initial seed is repeatable and contains no properties
+        working-directory: server
+        run: |
+          npm run db:seed
+          npm run db:seed
+          node - <<'NODE'
+          const { PrismaClient } = require('@prisma/client');
+          const db = new PrismaClient();
+          Promise.all([db.checklistItem.count(), db.property.count()])
+            .then(([items, properties]) => {
+              if (items !== 55 || properties !== 0) throw new Error('Unexpected seed data');
+            })
+            .finally(() => db.$disconnect());
+          NODE
 
       - name: Lint
         working-directory: server
@@ -106,10 +124,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prevent committing ignored files
+        run: |
+          if [ -n "$(git ls-files --cached --ignored --exclude-standard)" ]; then
+            echo "::error::Tracked files match ignore rules. Check locally with git ls-files -ci --exclude-standard."
+            exit 1
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Audit root dependencies
+        run: npm audit --audit-level=moderate
 
       - name: Audit server dependencies
         working-directory: server
@@ -118,3 +146,40 @@ jobs:
       - name: Audit client dependencies
         working-directory: client
         run: npm audit --audit-level=moderate
+
+  browser:
+    name: Mobile inspection and account flows
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: browser_test
+          POSTGRES_USER: browser
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U browser -d browser_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://browser:ci@127.0.0.1:5432/browser_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix client
+      - run: npm ci --prefix server
+      - run: npm run db:generate --prefix server
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

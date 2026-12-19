@@ -2,10 +2,17 @@
 node_modules/
 */node_modules/
 
-# Environment files
+# Deployment settings, local overrides and signing keys
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+.envrc
+.npmrc
+*.key
+*.pem
+*.p12
+*.pfx
+secrets/
 
 # Build outputs
 dist/
@@ -17,6 +24,10 @@ out/
 *.db
 *.sqlite
 *.sqlite3
+*.dump
+*.sql.gz
+backups/
+uploads-*.tar.gz
 
 # Logs
 *.log
@@ -34,15 +45,22 @@ Thumbs.db
 *.swp
 *.swo
 
-# Uploads (keep folder structure)
-server/uploads/*
-!server/uploads/.gitkeep
+# Private inspection data and generated reports
+uploads/
+test-uploads/
+exports/
+Pruefbericht-*.pdf
+Pruefbericht-*.csv
+Begehung_Protokoll_*.pdf
 
 # Test coverage
 coverage/
 
 # Playwright
 e2e-report/
+playwright-report/
+playwright/.auth/
+blob-report/
 test-results/
 playwright/.cache/
 

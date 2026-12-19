@@ -5,6 +5,17 @@ npm-debug.log
 .env
 .env.*
 !.env.example
+.npmrc
+*.key
+*.pem
+*.p12
+*.pfx
+secrets
+backups
+exports
+*.sql.gz
+*.dump
+seed_demo.js
 
 # tests and dev tooling
 __tests__

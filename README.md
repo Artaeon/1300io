@@ -1,415 +1,104 @@
-<p align="center">
-  <h1 align="center">1300.io</h1>
-  <p align="center">
-    Open-source SaaS platform for Austrian property safety inspections<br />
-    following <strong>ÖNORM B 1300</strong>
-  </p>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="client/public/logo-white.svg">
+  <img alt="1300.io" src="client/public/logo.svg" width="182">
+</picture>
 
-<p align="center">
-  <a href="#quick-start"><strong>Quick Start</strong></a> &middot;
-  <a href="#local-development"><strong>Local Dev</strong></a> &middot;
-  <a href="#screenshots"><strong>Screenshots</strong></a> &middot;
-  <a href="#architecture"><strong>Architecture</strong></a> &middot;
-  <a href="#configuration"><strong>Configuration</strong></a> &middot;
-  <a href="#testing"><strong>Testing</strong></a> &middot;
-  <a href="#contributing"><strong>Contributing</strong></a>
-</p>
+# Objektsicherheit für Wohngebäude
 
-<p align="center">
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Node" src="https://img.shields.io/badge/node-22.x-339933?logo=node.js&logoColor=white">
-  <img alt="TypeScript" src="https://img.shields.io/badge/typescript-strict-3178c6?logo=typescript&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-199%20server%20%2F%2036%20client-brightgreen">
-  <img alt="Language" src="https://img.shields.io/badge/UI-Deutsch-black">
-</p>
+Mit **1300.io** bereiten Hausverwaltungen Begehungen vor, erfassen Mängel am Handy und verfolgen die Behebung bis zur nächsten Prüfung. Die deutschsprachige Web-App läuft auf dem eigenen Server.
 
----
+[Loslegen](#lokal-starten) · [Mobile Begehung](docs/screenshots/inspection-mobile.png) · [Betrieb](docs/DEPLOYMENT.md) · [Mitmachen](CONTRIBUTING.md) · [MIT-Lizenz](LICENSE)
 
-## Overview
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/objects-dark.png">
+  <img alt="Objektübersicht mit Adresssuche, offenen Mängeln und Prüfterminen für drei Beispielhäuser" src="docs/screenshots/objects-desktop.png" width="100%">
+</picture>
 
-1300.io is a mobile-first inspection platform built for Austrian property managers (*Hausverwaltungen*). It supports ÖNORM B 1300 safety inspection workflows — from on-site checklist completion to documented PDF reports — in a single paperless application.
+## Zwei Stiegen, ein Prüfpunkt
 
-**Walk through a building with your phone, tick off the standardized checklist, photograph defects on the spot, and hand the owner a signed PDF report before you leave the staircase.**
+In **Stiege A** wackelt der Handlauf. In **Stiege B** fehlt die Endkappe. Beide Mängel gehören zur gleichen Frage. In 1300.io bekommt jeder einen eigenen Eintrag mit Ort, Foto, Zuständigkeit und Frist.
 
-### Key Features
+Bei der nächsten Begehung ist der Handlauf wieder fest. Das Prüfteam bestätigt die Behebung für Stiege A. Erst beim Abschluss der Prüfung ändert sich das Mängelverzeichnis. Stiege B bleibt offen. Der alte Bericht dokumentiert weiterhin beide Mängel.
 
-- **Mobile-first UI** — iOS-style frosted glass, one-handed operation, full dark mode, German throughout
-- **Integrated camera** — document defects with photos directly within the inspection flow
-- **Instant PDF reports** — professional reports with embedded photos and a reproducible inspection record
-- **Email verification + password reset** — self-service flows via real SMTP (MailHog for local dev)
-- **Role-based access** — Admin, Manager, Inspector, Read-only with granular permissions
-- **Multi-organization support** — manage multiple Hausverwaltungen from a single instance
-- **ÖNORM B 1300 checklists** — pre-configured categories (roof, facade, staircase, technical systems, exterior)
-- **Defect tracking** — follow defect lifecycle across inspections with automatic resolution detection
-- **Offline-aware** — inspection wizard tolerates spotty connectivity on-site
-- **Complete audit trail** — every mutation logged with actor, IP, timestamp, previous state
+| Vorbereiten | Vor Ort prüfen | Nachverfolgen |
+| --- | --- | --- |
+| [Objekt suchen](docs/screenshots/objects-mobile.png), Prüfpunkte für das Haus auswählen und QR-Code abrufen. | [Begehung starten](docs/screenshots/inspection-mobile.png), Fotos ergänzen und frühere Mängel einzeln prüfen. | [Offene Mängel ansehen](docs/screenshots/findings-desktop.png) und abgeschlossene Prüfungen als PDF oder CSV exportieren. |
 
-### Security & Operations
+**Im Funkloch** speichert der geöffnete Entwurf Antworten und Fotos im Browser. Sobald die Verbindung zurückkehrt, synchronisiert die App die Änderungen. Zum Laden, erneuten Öffnen und Abschließen ist eine Verbindung nötig. Bis zur Bestätigung dasselbe Gerät und Browserprofil verwenden und die Websitedaten behalten. Pro Entwurf sollte nur eine Person gleichzeitig arbeiten.
 
-- Hashed passwords (bcrypt, 12 rounds) with a 12-char complexity policy and weak-password blocklist
-- Rotating single-use refresh tokens (7 d) + short-lived access tokens (15 min)
-- Per-email account lockout after repeated failures (credential-stuffing defense)
-- Rate limits on `/api/auth/*`, `/api/upload`, and global API; CORS restricted to `FRONTEND_URL`
-- Helmet + strict CSP, X-Frame-Options, Referrer-Policy, no-sniff
-- Every request carries a `X-Request-Id` that appears in logs, error bodies, and traces
-- Uploaded photos require authentication, use non-guessable names, and are decoded before storage
-- Prometheus metrics at `/metrics` (bearer-token-gated in prod) and OpenAPI/Swagger at `/api/docs`
-- Optional OpenTelemetry tracing (OTLP/HTTP) — point at Jaeger / Tempo / Honeycomb with one env var
+**Zum fachlichen Umfang** gehört eine an Begehungen nach ÖNORM B 1300 orientierte Beispielcheckliste mit 55 Fragen in 11 Bereichen. Die Vorlage ist kein Normtext und bescheinigt keine Konformität. Vor dem Einsatz Prüfumfang, Intervalle und Zuständigkeiten für jedes Gebäude fachlich festlegen. Der Fragenkatalog gilt für die ganze Installation. Die Auswahl der Prüfpunkte erfolgt je Objekt.
 
----
+## Lokal starten
 
-## Screenshots
+Docker mit Compose und OpenSSL genügen für die lokale Entwicklung. Vor dem ersten Start die Einrichtung vor fremdem Zugriff schützen. Die erste Person unter `/setup` legt die Organisation und ihr Administratorkonto an.
 
-### Light Mode
+Im Stammverzeichnis eines frischen Checkouts die lokale Konfiguration **einmalig** erzeugen. Das Kommando behält eine vorhandene `.env` bei.
 
-<table>
-  <tr>
-    <td align="center"><strong>Login</strong></td>
-    <td align="center"><strong>Dashboard</strong></td>
-    <td align="center"><strong>Property Detail</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/login.png" width="260" alt="Login screen" /></td>
-    <td><img src="docs/screenshots/dashboard.png" width="260" alt="Dashboard" /></td>
-    <td><img src="docs/screenshots/property-detail.png" width="260" alt="Property detail with QR code and defect tracking" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Inspection Wizard</strong></td>
-    <td align="center"><strong>Inspection Complete</strong></td>
-    <td align="center"><strong>Admin Panel</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/inspection-wizard.png" width="260" alt="Mobile inspection checklist" /></td>
-    <td><img src="docs/screenshots/pdf-report.png" width="260" alt="Inspection completion and PDF download" /></td>
-    <td><img src="docs/screenshots/admin-panel.png" width="260" alt="Admin user management" /></td>
-  </tr>
-</table>
-
-### Dark Mode
-
-<table>
-  <tr>
-    <td align="center"><strong>Login</strong></td>
-    <td align="center"><strong>Dashboard</strong></td>
-    <td align="center"><strong>Inspection Wizard</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/login-dark.png" width="260" alt="Login dark mode" /></td>
-    <td><img src="docs/screenshots/dashboard-dark.png" width="260" alt="Dashboard dark mode" /></td>
-    <td><img src="docs/screenshots/inspection-wizard-dark.png" width="260" alt="Inspection wizard dark mode" /></td>
-  </tr>
-</table>
-
----
-
-## Architecture
-
-```
-┌──────────────────┐      ┌───────────────────┐      ┌──────────────────┐
-│     Client       │      │      Server       │      │     Database     │
-│                  │      │                   │      │                  │
-│  React 19        │ REST │  Express 5        │ ORM  │  PostgreSQL 16   │
-│  Vite 7 / Tail 4 │◄────►│  TypeScript 5     │◄────►│  (migrations-    │
-│  React Router 7  │ JSON │  Prisma 5         │      │   driven)        │
-│  Lucide icons    │      │  PDFKit · Sharp   │      │                  │
-└──────────────────┘      └───────────────────┘      └──────────────────┘
-         :5173                    :3000                      :5432
-                                    │
-                                    ├──► SMTP (nodemailer) ── verification & reset emails
-                                    ├──► Prometheus /metrics (bearer-gated in prod)
-                                    └──► OTLP/HTTP tracing (opt-in)
-```
-
-The project is a monorepo with two packages plus e2e tests at the root.
-
-| Package | Stack | Purpose |
-|---------|-------|---------|
-| `client/` | React 19, Vite 7, Tailwind 4, React Router 7 | Mobile-first SPA with iOS-style UI and dark mode |
-| `server/` | TypeScript 5.9 (strict), Express 5, Prisma 5.10, PDFKit, Sharp, nodemailer | REST API, JWT auth, PDF generation, email, tracing |
-| `e2e/` | Playwright 1.59 | Browser-level regression suite against the full stack |
-
-### Further reading
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — request lifecycle, data model, extension points
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — production deploy with docker-compose + GHCR
-- [docs/RUNBOOK.md](docs/RUNBOOK.md) — logs, metrics, tracing, backups, secret rotation, incident response
-- [docs/adr/](docs/adr/) — architecture decision records
-- [CONTRIBUTING.md](CONTRIBUTING.md) — dev setup, branching model, commit style
-- [SECURITY.md](SECURITY.md) — vulnerability disclosure
-- API reference: `/api/docs` (Swagger UI) and `/api/openapi.json` (raw spec) on a running server
-
----
-
-## Quick Start
-
-### Prerequisites
-
-- **Docker** and **Docker Compose** (for the Docker path)
-- Or: **Node.js 22.x** and **npm 10+** for local development (Node 23+ is not supported)
-- Linux, macOS, or Windows (WSL recommended)
-
-### Option 1 — Docker (recommended for evaluation)
-
-```bash
-git clone https://github.com/Artaeon/1300io.git
-cd 1300io
-
-cp .env.example .env
-# Edit .env — at minimum set:
-#   JWT_SECRET=$(openssl rand -base64 32)
-#   POSTGRES_PASSWORD=<a strong value>
-#   ADMIN_EMAIL, ADMIN_PASSWORD (first admin user)
-
+```sh
+if [ ! -e .env ]; then
+  (umask 077 && secret=$(openssl rand -hex 32) && sed "s/^JWT_SECRET=.*/JWT_SECRET=$secret/" .env.example > .env)
+fi
 docker compose up -d --build
-
-# First-run database setup
-docker compose exec server npm run db:migrate:deploy
-docker compose exec server npm run db:seed        # ÖNORM categories + items
-docker compose exec server npm run db:seed:admin  # initial admin user
+docker compose logs -f server
 ```
 
-Open http://localhost:5173 and sign in with the admin you just seeded.
+Sobald der Server bereit ist, die Loganzeige mit **Strg+C** beenden. Im leeren System den Beispielkatalog einspielen.
 
-### Option 2 — Local dev without Docker
-
-See [Local Development](#local-development) below. You get isolated Postgres + MailHog helpers, hot-reload, and full observability.
-
----
-
-## Local Development
-
-The repo ships with helper scripts that stand up an isolated Postgres and a local SMTP sink (MailHog) on non-standard ports, so they never collide with anything else running on your machine.
-
-```bash
-# 1. Install deps
-npm ci --workspaces=false   # root devDeps (Playwright, husky)
-cd server && npm ci && cd ..
-cd client && npm ci && cd ..
-
-# 2. Start infra (Docker — isolated ports 5433 + 1026 + 8026)
-./scripts/local-test-db.sh start    # postgres  → localhost:5433
-./scripts/local-mailhog.sh start    # smtp 1026, UI http://localhost:8026
-
-# 3. Migrate + seed
-cd server
-eval $(../scripts/local-test-db.sh env)     # DATABASE_URL + JWT_SECRET + NODE_ENV
-npx prisma migrate deploy
-npm run db:seed                              # checklist categories + items
-ADMIN_EMAIL=admin@local.dev ADMIN_PASSWORD='Sup3rSecret!Pass123' npm run db:seed:admin
-
-# 4. Dev servers (two terminals)
-# ── terminal A (server) ──
-eval $(../scripts/local-test-db.sh env)
-eval $(../scripts/local-mailhog.sh env)
-FRONTEND_URL=http://localhost:5173 PORT=3100 npm run dev
-
-# ── terminal B (client) ──
-cd ../client
-VITE_API_TARGET=http://localhost:3100 npm run dev
+```sh
+docker compose exec server npm run db:seed
 ```
 
-You now have:
+[Einrichtung öffnen](http://localhost:5173/setup) und ein eigenes Konto anlegen. Die öffentliche Registrierung ist in der Vorlage ausgeschaltet. Weitere Konten lassen sich in der Verwaltung anlegen.
 
-| Service | URL |
-|---------|-----|
-| Client (Vite) | http://localhost:5173 |
-| API | http://localhost:3100 |
-| API docs (Swagger) | http://localhost:3100/api/docs |
-| MailHog web inbox | http://localhost:8026 |
-| Postgres | `localhost:5433` (user `onorm1300`, db `onorm1300_test`) |
+### Den Fall mit den zwei Stiegen ausprobieren
 
-Register a user at `/login` → check MailHog at **http://localhost:8026** → click the verification link → you're signed in. Same path for `/forgot-password`.
+Nach der Einrichtung in einer lokalen Entwicklungsumgebung mit genau einer Organisation und leerer Objektliste ausführen.
 
-### Teardown
-
-```bash
-./scripts/local-mailhog.sh stop
-./scripts/local-test-db.sh stop
+```sh
+docker compose exec server npm run db:seed:demo
 ```
 
----
+Die [Übersicht](http://localhost:5173/) neu laden und **Musterhof 1** öffnen. Die Demo enthält drei fiktive Objekte, zwei Prüfberichte und die beiden offenen Mängel. Mit `docker compose down` die Dienste stoppen. Die Datenbank bleibt im lokalen Volume erhalten.
 
-## Production Deployment
+<details>
+<summary>Entwicklung direkt mit Node.js und PostgreSQL</summary>
 
-```bash
-cp .env.example .env.production
-# Fill in real values — see Configuration below
+Node.js 22, npm ab Version 10 und eine eigene, leere PostgreSQL-Entwicklungsdatenbank verwenden. Die lokalen Entwicklungsserver sind standardmäßig nur auf diesem Rechner erreichbar.
 
-docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
-
-# One-off setup
-docker compose -f docker-compose.prod.yml exec server npm run db:migrate:deploy
-docker compose -f docker-compose.prod.yml exec server npm run db:seed
-docker compose -f docker-compose.prod.yml exec server npm run db:seed:admin
+```sh
+npm ci
+npm ci --prefix server
+npm ci --prefix client
+npm run db:generate --prefix server
 ```
 
-### Production checklist
+Die Verbindungsadresse als `DATABASE_URL` im Terminal setzen. Für einen späteren Neustart denselben geheimen Schlüssel aus der lokalen Umgebung laden.
 
-| Requirement | Details |
-|-------------|---------|
-| `JWT_SECRET` | Cryptographically random, ≥ 32 chars (`openssl rand -base64 32`) |
-| `NODE_ENV` | `production` |
-| `FRONTEND_URL` | Exact frontend origin (scheme + host, no trailing slash) — used for CORS and email links |
-| `DATABASE_URL` | PostgreSQL connection string; run `npm run db:migrate:deploy` on every release |
-| `SMTP_*` | Real SMTP credentials if users register themselves |
-| `REQUIRE_EMAIL_VERIFICATION=true` | Recommended once SMTP is live |
-| `METRICS_TOKEN` | Required — `/metrics` is bearer-gated in prod |
-| HTTPS | Terminate at your reverse proxy (nginx, Caddy, Traefik) |
-| Backups | See [docs/RUNBOOK.md](docs/RUNBOOK.md) — `pg_dump` + off-site rotation |
-
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full production walkthrough.
-
----
-
-## Configuration
-
-All configuration is environment-driven. Copy `.env.example` to `.env` for the complete list with inline comments.
-
-### Core
-
-| Variable | Required | Default | Description |
-|----------|:--------:|---------|-------------|
-| `JWT_SECRET` | Yes | — | Secret for signing JWT access + refresh tokens (≥ 32 chars) |
-| `DATABASE_URL` | Yes | — | PostgreSQL connection string |
-| `PORT` | No | `3000` | Express listen port |
-| `NODE_ENV` | No | `development` | `development` / `production` / `test` |
-| `FRONTEND_URL` | No | `http://localhost:5173` | Allowed CORS origin; used for email links |
-| `UPLOAD_DIR` | No | `./uploads` | Directory for uploaded inspection photos |
-| `LOG_LEVEL` | No | `info` | `fatal` / `error` / `warn` / `info` / `debug` / `trace` |
-
-### Email (verification + password reset)
-
-| Variable | Description |
-|----------|-------------|
-| `SMTP_HOST` | Leave blank to disable — mailer falls back to `jsonTransport` (logs only) |
-| `SMTP_PORT` | Typically `587` (STARTTLS) or `465` (implicit TLS) |
-| `SMTP_SECURE` | `true` for implicit TLS, `false` otherwise |
-| `SMTP_USER` / `SMTP_PASS` | Credentials (if your provider requires auth) |
-| `SMTP_FROM` | `From:` header, e.g. `1300.io <no-reply@1300.io>` |
-| `REQUIRE_EMAIL_VERIFICATION` | `true` blocks login until email is verified (requires `SMTP_HOST`) |
-
-### Observability
-
-| Variable | Description |
-|----------|-------------|
-| `METRICS_TOKEN` | Prometheus scrape token; `/metrics` is open in dev, required in prod |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | e.g. `http://localhost:4318` — enables OTel tracing when set |
-| `OTEL_EXPORTER_OTLP_HEADERS` | e.g. `x-honeycomb-team=<key>` |
-| `OTEL_SERVICE_NAME` | Defaults to `onorm1300-server` |
-| `SENTRY_DSN` / `VITE_SENTRY_DSN` | Optional — install `@sentry/node` / `@sentry/react` to enable |
-
-### Legal pages
-
-The repository intentionally contains no operator address or personal contact details. Configure
-the imprint, privacy policy, terms, and footer for each deployment:
-
-| Variable | Description |
-|----------|-------------|
-| `VITE_LEGAL_NAME` | Legal name of the operator |
-| `VITE_LEGAL_ADDRESS` | Postal address; separate displayed lines with `|` |
-| `VITE_LEGAL_EMAIL` | Public legal and privacy contact address |
-| `VITE_LEGAL_PHONE` | Optional telephone number |
-
-### Seed admin
-
-| Variable | Description |
-|----------|-------------|
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | Used only by `npm run db:seed:admin` — not loaded at runtime |
-
-> **Security:** Never commit `.env`. Use ≥ 32 random chars for `JWT_SECRET`. Set `FRONTEND_URL` to your exact origin in prod. Rotating `JWT_SECRET` invalidates all active sessions (intentional — see [docs/RUNBOOK.md](docs/RUNBOOK.md#secret-rotation)).
-
----
-
-## Authentication & Authorization
-
-- **Registration** — `POST /api/auth/register` creates a user and (if SMTP is configured) sends a German verification email.
-- **Verification** — token-gated single-use link to `/verify-email?token=…`; 24 h expiry, auto-invalidates siblings.
-- **Password reset** — `/forgot-password` always returns 200 (no email enumeration); reset link consumes a single-use 1 h token and revokes all refresh tokens.
-- **Login** — issues a 15 min access JWT and a rotating 7 d refresh token. `REQUIRE_EMAIL_VERIFICATION=true` blocks unverified users with `{ code: 'EMAIL_NOT_VERIFIED' }`.
-- **Lockout** — per-email rate-based lockout on repeated failures (credential-stuffing defense) — all events land in the audit log.
-
-| Role | Permissions |
-|------|-------------|
-| **Admin** | Full access — users, organizations, properties, checklists, audit log, all inspections |
-| **Manager** | Create and manage properties; view all inspections within their organization |
-| **Inspector** | Create and complete inspections, upload defect photos |
-| **Read-only** | View properties and download inspection reports |
-
----
-
-## Testing
-
-```bash
-# Server tests (199 tests, real Postgres required)
-./scripts/local-test-db.sh start
-cd server
-eval $(../scripts/local-test-db.sh env)
-npx prisma migrate deploy
-npm test
-cd .. && ./scripts/local-test-db.sh stop
-
-# Client tests (36 tests, jsdom)
-cd client && npm test
-
-# All unit/integration tests from root
-npm test
-
-# End-to-end (Playwright — requires server + client running on 3100 / 5173)
-npx playwright install chromium   # first run only
-npm run test:e2e                   # headless
-npm run test:e2e:ui                # time-travel debugger
+```sh
+export JWT_SECRET="$(openssl rand -hex 32)"
+export ALLOW_REGISTRATION=false
+export NODE_ENV=development
+npm run db:migrate:deploy --prefix server
+npm run db:seed --prefix server
+npm run dev:server
 ```
 
-Coverage spans: auth flows, email verification, password reset, ÖNORM checklist integrity, inspection lifecycle, PDF generation, audit log, rate limits, CSP, error handling, organization management, rate-limited endpoints, and a register-to-signed-PDF end-to-end happy path.
+Im zweiten Terminal `npm run dev:client` starten. Die Einrichtung erfolgt ebenfalls unter [localhost:5173/setup](http://localhost:5173/setup). Vite leitet API und Fotozugriffe an Port 3000 weiter.
 
-See [e2e/README.md](e2e/README.md) for the Playwright run recipe.
+</details>
 
----
+## Betrieb und Updates
 
-## Tech Stack
+- Die [Anleitung für Installation und Updates](docs/DEPLOYMENT.md) führt durch TLS, Konfiguration, Einrichtung und Migration. Vor dem ersten produktiven Einsatz die Betreiberangaben aus [der Vorlage](.env.example) prüfen und den Mailversand einrichten.
+- Vor einem Upgrade PostgreSQL und die zugehörigen Fotos gemeinsam sichern. Alte Prüfungen erhalten den noch verfügbaren Stand der Stammdaten zum Upgradezeitpunkt. Vorläufige Änderungen aus alten Entwürfen werden im Mängelverzeichnis korrigiert. Die Antworten bleiben erhalten.
+- [Betriebshandbuch](docs/RUNBOOK.md) und [Architektur](docs/ARCHITECTURE.md) erklären Wiederherstellung, Rollen und die Speicherung von Entwürfen. Die API-Dokumentation ist lokal unter [Swagger UI](http://127.0.0.1:3000/api/docs) verfügbar.
 
-| Layer | Technology | Version |
-|-------|-----------|---------|
-| Frontend | React | 19 |
-| Build | Vite | 7 |
-| Styling | Tailwind CSS | 4 |
-| Router | React Router | 7 |
-| Icons | lucide-react | — |
-| Backend | Express | 5 |
-| Language | TypeScript (strict) | 5.9 |
-| ORM | Prisma | 5.10 |
-| Database | PostgreSQL | 16 |
-| Email | nodemailer | 9 |
-| PDF | PDFKit | 0.17 |
-| Images | Sharp | 0.35 |
-| Auth | JWT + bcryptjs | — |
-| Validation | Zod | 4 |
-| Metrics | prom-client | 15 |
-| Tracing | OpenTelemetry (OTLP/HTTP) | — |
-| E2E | Playwright | 1.59 |
-| Container | Docker + Docker Compose | — |
+## Beitragen
 
----
+Das Projekt verwendet React, Vite, Express, TypeScript, Prisma und PostgreSQL. [Entwicklungsleitfaden](CONTRIBUTING.md) und [Browsertests](e2e/README.md) beschreiben die lokalen Prüfungen. **Tests löschen die Daten ihrer Testdatenbank.** Nur eine separate Datenbank mit der Endung `_test` verwenden.
 
-## Data & Compliance
+Für Issues, Tests und Screenshots ausschließlich erfundene Daten nutzen. Private Objektadressen, Kontaktdaten, Originalfotos, Berichte und Zugangsdaten gehören nicht ins öffentliche Repository. Sicherheitsprobleme bitte [vertraulich melden](SECURITY.md).
 
-- **Audit trail** — every mutation is logged with actor, timestamp, IP, request ID, and previous state
-- **DSGVO / GDPR** — privacy policy at `/datenschutz`; data export and deletion via admin UI
-- **Legal pages** — operator-configured imprint, privacy policy, and terms; the bundled text must be legally reviewed for each deployment
-- **PDF reports** — generated on demand from inspection data; regeneration is deterministic
-- **Retention** — completed inspection records are not deleted automatically; operators must define and implement their own retention policy
+[Design und Bildmaterial](docs/DESIGN.md) · [Änderungen](CHANGELOG.md) · [MIT](LICENSE) · [Instrument Sans unter SIL OFL](client/public/fonts/instrument-sans-LICENSE.txt)
 
----
-
-## Contributing
-
-Pull requests, issues, and translations are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) for dev setup, branching model, and commit style. The codebase is fully typed on the server (TS strict) and ESLint-clean on both sides.
-
-## Security
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not open public issues for security reports.
-
-## License
-
-Distributed under the [MIT License](LICENSE).
+*1300.io is a self-hosted, German-language tool for residential building inspections. It tracks individual findings across visits and exports PDF and CSV reports. Contributions in English or German are welcome.*

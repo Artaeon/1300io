@@ -124,6 +124,15 @@ describe('GET /api/properties — sort + filter', () => {
     expect(addrs).toEqual(['Charlie-3']);
   });
 
+  it('applies status before pagination and counts all matching properties', async () => {
+    const body = await list({ sort: 'address', dir: 'asc', limit: '1', page: '2', status: 'due' });
+    expect(body.data.map((p: { address: string }) => p.address)).toEqual(['Delta-4']);
+    expect(body.totalPages).toBe(2);
+    expect(body.total).toBe(2);
+    expect(body.unfilteredTotal).toBe(4);
+    expect(body.counts).toEqual({ due: 2, valid: 1, expired: 1, draft: 0, defects: 0 });
+  });
+
   it('unknown status is ignored (returns everything)', async () => {
     const body = await list({ status: 'garbage' });
     expect(body.data.length).toBe(4);

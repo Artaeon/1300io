@@ -6,6 +6,8 @@ labels: enhancement
 assignees: ''
 ---
 
+> Dieser Vorschlag ist öffentlich. Nutze erfundene Namen, Adressen und Prüfdaten.
+
 ## Problem
 
 <!-- Welches reale Problem würde dieses Feature lösen? -->
@@ -20,4 +22,5 @@ assignees: ''
 
 ## Zusätzlicher Kontext
 
-<!-- Screenshots, Links zu Normen, Stakeholder, Fristen. -->
+<!-- Bei Bedarf eine Skizze oder einen öffentlichen Link ergänzen.
+     Bitte keine Objektunterlagen oder geschützten Normtexte hochladen. -->

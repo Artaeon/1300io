@@ -1,19 +1,10 @@
-# Pull Request
-
-## Was wurde geändert
+## Was wurde geändert?
 
 <!-- Kurze Beschreibung, worum es geht. Ein oder zwei Sätze reichen. -->
 
-## Warum
+## Warum?
 
 <!-- Welches Problem wird gelöst? Was passiert, wenn wir nichts tun? -->
-
-## Änderungen im Überblick
-
-<!-- Stichpunktliste der wichtigsten Änderungen, nicht jede Datei. -->
-
--
--
 
 ## Tests
 
@@ -21,16 +12,15 @@
 
 - [ ] `npm run lint` läuft durch
 - [ ] `npm run test` läuft durch (Server und Client)
+- [ ] Server-Typprüfung und beide Builds sind erfolgreich
 - [ ] Manuell im Browser getestet (falls UI-relevant)
 - [ ] Migrationen: `prisma migrate deploy` angewendet (falls Schema-Änderung)
 
 ## Sicherheit / Datenschutz
 
-<!-- Nur ausfüllen, wenn relevant. Löschen, wenn nicht. -->
-
-- [ ] Neue Endpunkte prüfen Authentifizierung und Organisation-Scoping
-- [ ] Keine Secrets im Diff (überprüft mit `git diff | grep -i secret`)
-- [ ] Input-Validierung via Zod-Schema für neue Request-Bodies
+- [ ] Diff, Tests und Anhänge enthalten ausschließlich fiktive Beispieldaten
+- [ ] Keine Zugangsdaten, privaten Kontaktdaten oder Produktionsprotokolle im Beitrag
+- [ ] Neue Endpunkte prüfen Berechtigungen, Organisationszugehörigkeit und Eingaben (falls relevant)
 
 ## Breaking changes
 
@@ -38,4 +28,4 @@
 
 ## Screenshots / Protokolle
 
-<!-- Nur bei UI- oder Log-Änderungen. -->
+<!-- Nur aus einer isolierten Testinstallation. Keine echten Berichte oder Objektfotos. -->

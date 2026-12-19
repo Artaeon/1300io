@@ -1,197 +1,164 @@
-import { chromium } from 'playwright';
-import { mkdir } from 'fs/promises';
-import { execSync } from 'child_process';
+/**
+ * Render the built app in a fresh browser without a live API or credentials.
+ * Run npm run build with no operator overrides, then node take-screenshots.mjs.
+ * All network requests are intercepted. Review images before publishing.
+ */
+import { chromium } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
 
-const BASE = 'http://localhost:5173';
-const OUT = 'docs/screenshots';
-
-const MOBILE = { width: 393, height: 852 };
-const DESKTOP = { width: 1280, height: 800 };
-
-// Generate a fresh JWT + get refresh token directly from server
-function getAuthData() {
-    const result = execSync(
-        `node -e "
-require('dotenv').config();
-const jwt = require('jsonwebtoken');
-const { PrismaClient } = require('@prisma/client');
-const p = new PrismaClient();
-(async () => {
-    const u = await p.user.findFirst({ where: { role: 'ADMIN' } });
-    const token = jwt.sign({ userId: u.id, role: u.role }, process.env.JWT_SECRET, { expiresIn: '1h' });
-    const rt = await p.refreshToken.findFirst({ where: { userId: u.id } });
-    console.log(JSON.stringify({ token, refreshToken: rt?.token || '', user: { id: u.id, name: u.name, email: u.email, role: u.role } }));
-    await p.\\$disconnect();
-})();
-"`,
-        { cwd: 'server', encoding: 'utf-8' }
-    ).trim().split('\n').pop();
-    return JSON.parse(result);
-}
-
-async function injectAuth(page, auth, theme) {
-    await page.addInitScript(({ token, refreshToken, user, theme }) => {
-        localStorage.setItem('token', token);
-        if (refreshToken) localStorage.setItem('refreshToken', refreshToken);
-        if (theme === 'dark') {
-            localStorage.setItem('theme', 'dark');
-        } else {
-            localStorage.setItem('theme', 'light');
-        }
-    }, { ...auth, theme });
-}
-
-async function run() {
-    await mkdir(OUT, { recursive: true });
-
-    const auth = getAuthData();
-    console.log(`Authenticated as ${auth.user.name} (${auth.user.role})`);
-
-    const browser = await chromium.launch({
-        executablePath: '/usr/bin/chromium',
-        args: ['--no-sandbox', '--disable-gpu'],
+const origin = 'https://demo.invalid';
+const root = resolve('client/dist');
+const out = resolve('docs/screenshots');
+await mkdir(out, { recursive: true });
+const user = { id: 1, name: 'Demo Prüfteam', role: 'ADMIN', organizationId: 1 };
+const day = '2026-03-16T08:30:00Z';
+const items = [
+  {
+    id: 1,
+    address: 'Musterhof 1, Beispielstadt',
+    owner_name: 'Demo Hausverwaltung',
+    units_count: 18,
+    openDefectCount: 2,
+    lastInspection: { ended_at: day },
+  },
+  {
+    id: 2,
+    address: 'Beispielring 7, Musterort',
+    owner_name: 'Demo Wohnbau',
+    units_count: 12,
+    openDefectCount: 0,
+    lastInspection: { ended_at: '2025-03-03T08:30:00Z' },
+  },
+  {
+    id: 3,
+    address: 'Modellplatz 5, Beispielstadt',
+    owner_name: 'Demo Wohnbau',
+    units_count: 28,
+    openDefectCount: 0,
+    lastInspection: null,
+  },
+];
+const checklist = [
+  [
+    'Stiegenhaus & Allgemeinbereiche',
+    'Sind Geländer und Handläufe fest verankert?',
+    'Ist die Beleuchtung funktionstüchtig?',
+    'Sind die Fluchtwege frei?',
+  ],
+  ['Fassade & Außenwände', 'Ist die Verkleidung sicher befestigt?'],
+  ['Fenster, Türen & Tore', 'Sind die Eingangstüren funktionstüchtig?'],
+  ['Keller', 'Sind die Abgänge sicher?'],
+  ['Brandschutz', 'Sind die Fluchtpläne aktuell?'],
+  ['Außenanlagen', 'Sind Gehwege frei von Schäden?'],
+].map(([name, ...questions], i) => ({
+  id: i + 1,
+  name,
+  items: questions.map((text, j) => ({ id: i * 10 + j + 1, text, category_id: i + 1 })),
+}));
+const findings = [
+  { location: 'Stiege A, 1. OG', comment: 'Handlauf locker', assignee: 'Haustechnik', dueDate: '2026-03-24' },
+  { location: 'Stiege B, EG', comment: 'Endkappe fehlt', assignee: 'Montageteam', dueDate: '2026-03-27' },
+].map((row, i) => ({
+  ...row,
+  id: i + 1,
+  checklist_item_id: 1,
+  checklist_item: { category: { name: checklist[0].name } },
+  status: 'OPEN',
+  createdAt: day,
+}));
+const report = {
+  id: 1,
+  property_id: 1,
+  property: items[0],
+  inspector_name: user.name,
+  ended_at: day,
+  status: 'COMPLETED',
+};
+const routes = {
+  '/api/setup/status': { initialized: true },
+  '/api/version': { version: '1.0.0', sha: 'unknown' },
+  '/api/users/me': user,
+  '/api/properties': {
+    data: items,
+    total: 3,
+    unfilteredTotal: 3,
+    totalPages: 1,
+    counts: { valid: 1, expired: 1, due: 1, defects: 1, draft: 0 },
+  },
+  '/api/properties/1': items[0],
+  '/api/properties/1/defects': findings,
+  '/api/properties/1/draft-inspection': null,
+  '/api/inspections/history': { data: [report], total: 1, totalPages: 1 },
+  '/api/inspections': { id: 2, property_id: 1, status: 'DRAFT', checklist },
+  '/api/inspections/1': report,
+  '/api/inspections/2/results': { ok: true },
+  '/api/checklist/categories': checklist,
+};
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined });
+try {
+  for (const [mode, width, height] of [
+    ['desktop', 1360, 1020],
+    ['mobile', 390, 844],
+    ['dark', 1360, 1020],
+  ]) {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      colorScheme: mode === 'dark' ? 'dark' : 'light',
+      reducedMotion: 'reduce',
+      serviceWorkers: 'block',
+      locale: 'de-AT',
+      timezoneId: 'Europe/Vienna',
     });
-
-    // ── 1. Login (light) ─────────────────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'light' });
-        const page = await ctx.newPage();
-        await page.goto(`${BASE}/login`);
-        await page.waitForSelector('form');
-        await page.waitForTimeout(600);
-        await page.screenshot({ path: `${OUT}/login.png` });
-        console.log('✓ login.png');
-        await ctx.close();
-    }
-
-    // ── 2. Dashboard (light) ─────────────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'light' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'light');
-        await page.goto(`${BASE}/`);
-        await page.waitForTimeout(1200);
-        await page.screenshot({ path: `${OUT}/dashboard.png`, fullPage: true });
-        console.log('✓ dashboard.png');
-        await ctx.close();
-    }
-
-    // ── 3. Property detail (light) ───────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'light' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'light');
-        await page.goto(`${BASE}/properties/2`);
-        await page.waitForTimeout(1200);
-        await page.screenshot({ path: `${OUT}/property-detail.png`, fullPage: true });
-        console.log('✓ property-detail.png');
-        await ctx.close();
-    }
-
-    // ── 4. Inspection wizard (light) ─────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'light' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'light');
-        await page.goto(`${BASE}/inspection/new/1`);
-        await page.waitForTimeout(1500);
-        // Dismiss resume dialog if present
-        const newBtn = page.locator('button:has-text("Neue Prüfung")');
-        if (await newBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-            await newBtn.click();
-            await page.waitForTimeout(800);
-        }
-        await page.screenshot({ path: `${OUT}/inspection-wizard.png`, fullPage: true });
-        console.log('✓ inspection-wizard.png');
-        await ctx.close();
-    }
-
-    // ── 5. Inspection finish / PDF (light) ───────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'light' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'light');
-
-        // Intercept the complete API to return success for already-completed inspection
-        await page.route('**/api/inspections/2/complete', async route => {
-            await route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    id: 2, status: 'COMPLETED', property_id: 2,
-                    inspector_name: 'Admin', date: '2026-03-02T11:15:32.282Z',
-                    ended_at: '2026-03-02T11:16:37.316Z',
-                    property: { address: 'Mozartgasse 5, 5020 Salzburg', owner_name: 'Privatstiftung Müller' }
-                })
-            });
-        });
-
-        await page.goto(`${BASE}/inspection/finish/2`);
-        await page.waitForTimeout(2000);
-        await page.screenshot({ path: `${OUT}/pdf-report.png` });
-        console.log('✓ pdf-report.png');
-        await ctx.close();
-    }
-
-    // ── 6. Admin panel (light, desktop) ──────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: DESKTOP, colorScheme: 'light' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'light');
-        await page.goto(`${BASE}/admin/users`);
-        await page.waitForTimeout(1000);
-        await page.screenshot({ path: `${OUT}/admin-panel.png` });
-        console.log('✓ admin-panel.png');
-        await ctx.close();
-    }
-
-    // ── 7. Login (dark) ──────────────────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'dark' });
-        const page = await ctx.newPage();
-        await page.addInitScript(() => { localStorage.setItem('theme', 'dark'); });
-        await page.goto(`${BASE}/login`);
-        await page.waitForSelector('form');
-        await page.waitForTimeout(600);
-        await page.screenshot({ path: `${OUT}/login-dark.png` });
-        console.log('✓ login-dark.png');
-        await ctx.close();
-    }
-
-    // ── 8. Dashboard (dark) ──────────────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'dark' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'dark');
-        await page.goto(`${BASE}/`);
-        await page.waitForTimeout(1200);
-        await page.screenshot({ path: `${OUT}/dashboard-dark.png`, fullPage: true });
-        console.log('✓ dashboard-dark.png');
-        await ctx.close();
-    }
-
-    // ── 9. Inspection wizard (dark) ──────────────────────────────────
-    {
-        const ctx = await browser.newContext({ viewport: MOBILE, colorScheme: 'dark' });
-        const page = await ctx.newPage();
-        await injectAuth(page, auth, 'dark');
-        await page.goto(`${BASE}/inspection/new/1`);
-        await page.waitForTimeout(1500);
-        const newBtn = page.locator('button:has-text("Neue Prüfung")');
-        if (await newBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-            await newBtn.click();
-            await page.waitForTimeout(800);
-        }
-        await page.screenshot({ path: `${OUT}/inspection-wizard-dark.png`, fullPage: true });
-        console.log('✓ inspection-wizard-dark.png');
-        await ctx.close();
-    }
-
-    await browser.close();
-    console.log('\nAll screenshots saved to docs/screenshots/');
+    const page = await context.newPage();
+    const unexpected = [];
+    page.on('pageerror', (err) => unexpected.push(err.name));
+    await page.clock.setFixedTime(new Date('2026-03-18T12:00:00Z'));
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (Object.hasOwn(routes, path)) return route.fulfill({ json: routes[path] });
+      if (path.startsWith('/api/')) {
+        unexpected.push(path);
+        return route.abort();
+      }
+      const file = resolve(root, '.' + (route.request().isNavigationRequest() ? '/index.html' : path));
+      if (
+        !file.startsWith(root + sep) ||
+        !['.css', '.js', '.html', '.svg', '.webp', '.woff2', '.png'].includes(extname(file))
+      )
+        return route.abort();
+      return route.fulfill({ path: file });
+    });
+    const shot = async (name, path, selector, prepare) => {
+      await page.goto(origin + path);
+      await page.locator(selector).first().waitFor({ timeout: 8000 });
+      if (prepare) await prepare();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all([...document.images].map((img) => img.decode()));
+      });
+      if (await page.evaluate(() => document.body.scrollWidth > innerWidth))
+        throw Error('Overflow ' + name + ' ' + mode);
+      await page.screenshot({
+        path: out + '/' + name + '-' + mode + '.png',
+        fullPage: name !== 'inspection',
+        animations: 'disabled',
+      });
+    };
+    await shot('login', '/login', '#login-email');
+    await page.evaluate(() => localStorage.setItem('token', 'demo-only'));
+    await shot('objects', '/', '.building-name');
+    await shot('findings', '/properties/1', '.finding');
+    await shot('inspection', '/inspection/new/1', '.iw-item', async () => {
+      await page.locator('.iw-DEFECT').first().click();
+      await page.getByLabel('Behebung bestätigt').first().check();
+      await page.locator('.iw-save').filter({ hasText: 'Gespeichert' }).waitFor({ timeout: 4000 });
+    });
+    if (unexpected.length) throw Error(unexpected.join(', '));
+    await context.close();
+  }
+} finally {
+  await browser.close();
 }
-
-run().catch(e => {
-    console.error(e);
-    process.exit(1);
-});

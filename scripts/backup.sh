@@ -11,6 +11,7 @@
 # Exits non-zero on any failure so it's safe to wire into cron + alert.
 
 set -euo pipefail
+umask 077
 
 OUTPUT_DIR="${1:-./backups}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"

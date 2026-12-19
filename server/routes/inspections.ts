@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import logger from '../logger';
+import { scopedImages } from '../lib/photos';
 import { asyncHandler } from '../middleware/errorHandler';
 import { authenticateToken, authorizeRoles, canAccessOrg } from '../middleware/auth';
 import { createAuditEntry, getAuditContext } from '../audit';
@@ -12,6 +13,10 @@ import {
   validateParams,
 } from '../schemas';
 import type { z } from 'zod';
+import {
+  activeChecklist, applyDefects, checklistOf, httpError, lockDraft,
+  propertySnapshot, validateAnswers, validateResolutions,
+} from '../lib/inspectionLifecycle';
 
 const router = Router();
 
@@ -34,8 +39,13 @@ router.get(
     const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? ''), 10) || 10));
 
     const isSuperAdmin = req.user?.role === 'ADMIN' && !req.user.organizationId;
+    const propertyId = req.query.propertyId === undefined ? undefined : Number(req.query.propertyId);
+    if (propertyId !== undefined && (!Number.isInteger(propertyId) || propertyId <= 0 || propertyId > 2147483647)) {
+      throw httpError(400, 'Invalid property ID');
+    }
     const where = {
       status: 'COMPLETED',
+      property_id: propertyId,
       ...(isSuperAdmin
         ? {}
         : { property: { organizationId: req.user?.organizationId ?? null } }),
@@ -45,16 +55,22 @@ router.get(
       prisma.inspection.count({ where }),
       prisma.inspection.findMany({
         where,
-        orderBy: { ended_at: 'desc' },
+        orderBy: [{ ended_at: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * limit,
         take: limit,
-        include: {
+        select: {
+          id: true, property_id: true, inspector_name: true, date: true, ended_at: true,
+          status: true, createdAt: true, updatedAt: true, propertySnapshot: true,
           property: { select: { id: true, address: true } },
         },
       }),
     ]);
 
-    res.json({ data: inspections, total, page, limit, totalPages: Math.ceil(total / limit) });
+    const data = inspections.map(({ propertySnapshot, property, ...row }) => ({
+      ...row,
+      property: { ...property, address: (propertySnapshot as { address: string } | null)?.address ?? property.address },
+    }));
+    res.json({ data, total, page, limit, totalPages: Math.ceil(total / limit) });
   }),
 );
 
@@ -66,25 +82,22 @@ router.post(
   asyncHandler(async (req, res) => {
     const { propertyId, inspectorName } = req.validatedBody as CreateInspection;
 
-    const property = await prisma.property.findUnique({ where: { id: propertyId } });
-    if (!property || !canAccessOrg(req.user, property.organizationId)) {
-      res.status(404).json({ error: 'Property not found' });
-      return;
-    }
-
-    const inspection = await prisma.inspection.create({
-      data: {
-        property_id: propertyId,
-        inspector_name: inspectorName,
-        status: 'DRAFT',
-      },
-    });
-    await createAuditEntry({
-      action: 'CREATE',
-      entityType: 'Inspection',
-      entityId: inspection.id,
-      ...getAuditContext(req),
-      newData: inspection,
+    const inspection = await prisma.$transaction(async tx => {
+      const property = await tx.property.findUnique({ where: { id: propertyId } });
+      if (!property || !canAccessOrg(req.user, property.organizationId)) {
+        throw httpError(404, 'Property not found');
+      }
+      const excludedItemIds = property.excludedItemIds;
+      const checklist = await activeChecklist(tx, excludedItemIds);
+      if (!checklist.length) throw httpError(409, 'Keine Prüfpunkte für dieses Objekt vorhanden.');
+      const draft = await tx.inspection.create({
+        data: { property_id: propertyId, inspector_name: inspectorName, excludedItemIds, checklist },
+      });
+      await createAuditEntry({
+        action: 'CREATE', entityType: 'Inspection', entityId: draft.id,
+        ...getAuditContext(req), newData: draft,
+      }, tx);
+      return draft;
     });
     res.status(201).json(inspection);
   }),
@@ -136,92 +149,54 @@ router.post(
   validateBody(inspectionResultSchema),
   asyncHandler(async (req, res) => {
     const inspectionId = (req.validatedParams as IdParam).id;
-    const { checklistItemId, status, comment, photoUrl } = req.validatedBody as InspectionResult;
+    const body = req.validatedBody as InspectionResult;
+    const { checklistItemId, status, comment, photoUrl, resolvedDefectIds } = body;
+    const findings = body.findings ?? (status === 'DEFECT'
+      ? [{ comment: comment ?? null, photoUrl: photoUrl ?? null }]
+      : []);
 
-    const inspection = await loadInspectionWithOrg(inspectionId);
-    if (!inspection || !canAccessOrg(req.user, inspection.property?.organizationId)) {
-      res.status(404).json({ error: 'Inspection not found' });
-      return;
-    }
-    if (inspection.status !== 'DRAFT') {
-      res.status(400).json({ error: 'Cannot modify a completed inspection' });
-      return;
-    }
-
-    const existingResult = await prisma.inspectionResult.findFirst({
-      where: { inspection_id: inspectionId, checklist_item_id: checklistItemId },
+    const { result, isNew } = await prisma.$transaction(async tx => {
+      const draft = await lockDraft(tx, inspectionId, req.user);
+      if (draft.status !== 'DRAFT') throw httpError(400, 'Cannot modify a completed inspection');
+      if (!checklistOf(draft).some(category => category.items.some(item => item.id === checklistItemId))) {
+        throw httpError(400, 'Prüfpunkt gehört nicht zu dieser Begehung.');
+      }
+      if (resolvedDefectIds.length || (status === 'DEFECT' && !findings.length)) {
+        const open = await tx.defectTracking.findMany({
+          where: { property_id: draft.property_id, checklist_item_id: checklistItemId, status: 'OPEN' },
+          select: { id: true },
+        });
+        validateResolutions(resolvedDefectIds, open.map(item => item.id), status, findings.length);
+      }
+      const where = { inspection_id: inspectionId, checklist_item_id: checklistItemId };
+      const previous = await tx.inspectionResult.findMany({
+        where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      });
+      // Pre-migration races could leave duplicate draft rows. Only an explicit
+      // new answer supersedes those duplicates, retaining their audit trail.
+      const [existing, ...stale] = previous;
+      if (stale.length) {
+        await tx.inspectionResult.deleteMany({ where: { id: { in: stale.map(item => item.id) } } });
+      }
+      const data = {
+        status, comment: comment ?? null, photo_url: photoUrl ?? null,
+        findings, resolvedDefectIds,
+      };
+      const images = await scopedImages(tx, [photoUrl, ...findings.map(f => f.photoUrl)], draft.property_id, req.user);
+      const saved = existing
+        ? await tx.inspectionResult.update({
+            where: { id: existing.id }, data: { ...data, images: { set: images } },
+          })
+        : await tx.inspectionResult.create({
+            data: { ...where, ...data, images: { connect: images } },
+          });
+      await createAuditEntry({
+        action: existing ? 'UPDATE' : 'CREATE',
+        entityType: 'InspectionResult', entityId: saved.id, ...getAuditContext(req),
+        previousData: stale.length ? previous : existing, newData: saved,
+      }, tx);
+      return { result: saved, isNew: !existing };
     });
-
-    let result;
-    let isNew = false;
-
-    if (existingResult) {
-      result = await prisma.inspectionResult.update({
-        where: { id: existingResult.id },
-        data: { status, comment: comment ?? null, photo_url: photoUrl ?? null },
-      });
-      await createAuditEntry({
-        action: 'UPDATE',
-        entityType: 'InspectionResult',
-        entityId: result.id,
-        ...getAuditContext(req),
-        previousData: existingResult,
-        newData: result,
-      });
-    } else {
-      result = await prisma.inspectionResult.create({
-        data: {
-          inspection_id: inspectionId,
-          checklist_item_id: checklistItemId,
-          status,
-          comment: comment ?? null,
-          photo_url: photoUrl ?? null,
-        },
-      });
-      await createAuditEntry({
-        action: 'CREATE',
-        entityType: 'InspectionResult',
-        entityId: result.id,
-        ...getAuditContext(req),
-        newData: result,
-      });
-      isNew = true;
-    }
-
-    if (status === 'DEFECT') {
-      const existingDefect = await prisma.defectTracking.findFirst({
-        where: {
-          property_id: inspection.property_id,
-          checklist_item_id: checklistItemId,
-          status: 'OPEN',
-        },
-      });
-      if (!existingDefect) {
-        await prisma.defectTracking.create({
-          data: {
-            property_id: inspection.property_id,
-            checklist_item_id: checklistItemId,
-            first_found_result_id: result.id,
-            status: 'OPEN',
-          },
-        });
-      }
-    } else if (status === 'OK') {
-      const openDefect = await prisma.defectTracking.findFirst({
-        where: {
-          property_id: inspection.property_id,
-          checklist_item_id: checklistItemId,
-          status: 'OPEN',
-        },
-      });
-      if (openDefect) {
-        await prisma.defectTracking.update({
-          where: { id: openDefect.id },
-          data: { status: 'RESOLVED', resolved_result_id: result.id },
-        });
-      }
-    }
-
     res.status(isNew ? 201 : 200).json(result);
   }),
 );
@@ -238,21 +213,10 @@ router.get(
       return;
     }
 
-    const allItems = await prisma.checklistItem.findMany();
-    const answeredResults = await prisma.inspectionResult.findMany({
+    const answers = await prisma.inspectionResult.findMany({
       where: { inspection_id: inspectionId },
     });
-
-    const answeredItemIds = new Set(answeredResults.map((r) => r.checklist_item_id));
-    const skippedItems = allItems.filter((item) => !answeredItemIds.has(item.id));
-
-    res.json({
-      isComplete: skippedItems.length === 0,
-      totalItems: allItems.length,
-      answeredCount: answeredResults.length,
-      skippedCount: skippedItems.length,
-      skippedItems: skippedItems.map((item) => ({ id: item.id, text: item.text })),
-    });
+    res.json(validateAnswers(checklistOf(inspection), answers));
   }),
 );
 
@@ -264,30 +228,27 @@ router.post(
   asyncHandler(async (req, res) => {
     const inspectionId = (req.validatedParams as IdParam).id;
 
-    const existing = await loadInspectionWithOrg(inspectionId);
-    if (!existing || !canAccessOrg(req.user, existing.property?.organizationId)) {
-      res.status(404).json({ error: 'Inspection not found' });
-      return;
-    }
-    if (existing.status === 'COMPLETED') {
-      res.status(400).json({ error: 'Inspection is already completed' });
-      return;
-    }
+    const inspection = await prisma.$transaction(async tx => {
+      const draft = await lockDraft(tx, inspectionId, req.user);
+      if (draft.status !== 'DRAFT') throw httpError(400, 'Inspection is already completed');
+      const results = await tx.inspectionResult.findMany({ where: { inspection_id: inspectionId } });
+      if (!validateAnswers(checklistOf(draft), results).isComplete) {
+        throw httpError(409, 'Bitte alle Prüfpunkte genau einmal beantworten.');
+      }
 
-    const inspection = await prisma.inspection.update({
-      where: { id: inspectionId },
-      data: { status: 'COMPLETED', ended_at: new Date() },
-      include: { property: true },
-    });
-
-    await createAuditEntry({
-      action: 'UPDATE',
-      entityType: 'Inspection',
-      entityId: inspectionId,
-      ...getAuditContext(req),
-      previousData: { status: 'DRAFT' },
-      newData: { status: 'COMPLETED' },
-    });
+      await applyDefects(tx, draft.property_id, results);
+      const property = await tx.property.findUniqueOrThrow({ where: { id: draft.property_id } });
+      if (!canAccessOrg(req.user, property.organizationId)) throw httpError(404, 'Property not found');
+      const data = { status: 'COMPLETED', ended_at: new Date(), propertySnapshot: propertySnapshot(property) };
+      const completed = await tx.inspection.update({
+        where: { id: inspectionId }, data, include: { property: true },
+      });
+      await createAuditEntry({
+        action: 'UPDATE', entityType: 'Inspection', entityId: inspectionId,
+        ...getAuditContext(req), previousData: { status: 'DRAFT' }, newData: data,
+      }, tx);
+      return completed;
+    }, { timeout: 15000 });
     logger.info('Inspection completed', { inspectionId, requestId: req.id });
     res.json(inspection);
   }),
@@ -304,44 +265,15 @@ router.delete(
   asyncHandler(async (req, res) => {
     const inspectionId = (req.validatedParams as IdParam).id;
 
-    const existing = await loadInspectionWithOrg(inspectionId);
-    if (!existing || !canAccessOrg(req.user, existing.property?.organizationId)) {
-      res.status(404).json({ error: 'Inspection not found' });
-      return;
-    }
-    if (existing.status !== 'DRAFT') {
-      res.status(409).json({ error: 'Only draft inspections can be deleted' });
-      return;
-    }
-
-    // Any DefectTracking rows that were auto-created by this draft
-    // point at inspectionResults we're about to delete. Clear those
-    // FK references first to avoid constraint violations, then drop
-    // the inspection and its results together.
-    await prisma.defectTracking.updateMany({
-      where: {
-        first_found_result: { inspection_id: inspectionId },
-        status: 'OPEN',
-      },
-      data: { status: 'RESOLVED' },
-    });
-    await prisma.defectTracking.deleteMany({
-      where: {
-        OR: [
-          { first_found_result: { inspection_id: inspectionId } },
-          { resolved_result: { inspection_id: inspectionId } },
-        ],
-      },
-    });
-    await prisma.inspectionResult.deleteMany({ where: { inspection_id: inspectionId } });
-    await prisma.inspection.delete({ where: { id: inspectionId } });
-
-    await createAuditEntry({
-      action: 'DELETE',
-      entityType: 'Inspection',
-      entityId: inspectionId,
-      ...getAuditContext(req),
-      previousData: { status: existing.status, propertyId: existing.property_id },
+    await prisma.$transaction(async tx => {
+      const draft = await lockDraft(tx, inspectionId, req.user);
+      if (draft.status !== 'DRAFT') throw httpError(409, 'Only draft inspections can be deleted');
+      await tx.inspectionResult.deleteMany({ where: { inspection_id: inspectionId } });
+      await tx.inspection.delete({ where: { id: inspectionId } });
+      await createAuditEntry({
+        action: 'DELETE', entityType: 'Inspection', entityId: inspectionId,
+        ...getAuditContext(req), previousData: { status: draft.status, propertyId: draft.property_id },
+      }, tx);
     });
     logger.info('Draft inspection deleted', { inspectionId, requestId: req.id });
     res.json({ message: 'Draft deleted' });

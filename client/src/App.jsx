@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Dashboard from './components/Dashboard';
+import Reports from './components/Reports';
 import InspectionWizard from './components/InspectionWizard';
 import InspectionFinish from './components/InspectionFinish';
 import Login from './components/Login';
 import Setup from './components/Setup';
-import AddProperty from './components/AddProperty';
-import EditProperty from './components/EditProperty';
+import PropertyForm from './components/PropertyForm';
 import PropertyDetail from './components/PropertyDetail';
 import UserManagement from './components/admin/UserManagement';
 import ChecklistManagement from './components/admin/ChecklistManagement';
@@ -21,25 +21,48 @@ import ForgotPassword from './components/ForgotPassword';
 import ResetPassword from './components/ResetPassword';
 import NotFound from './components/NotFound';
 import ErrorBoundary from './components/ErrorBoundary';
-import CookieBanner from './components/CookieBanner';
 import OfflineBanner from './components/OfflineBanner';
 import SkipToContent from './components/SkipToContent';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 
-const ProtectedRoute = ({ children }) => {
-  const { token } = useAuth();
-  if (!token) return <Navigate to="/login" replace />;
+function ProtectedRoute({ children, admin = false }) {
+  const { token, user, restoreFailed, retryRestore, logout } = useAuth();
+  const location = useLocation();
+  if (!token) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  if (!user)
+    return (
+      <div className="empty page" role="status">
+        {restoreFailed ? (
+          <>
+            <p>Sitzung konnte nicht geladen werden.</p>
+            <button className="action" onClick={retryRestore}>
+              Erneut versuchen
+            </button>
+            <button className="textlink" onClick={() => logout()}>
+              Abmelden
+            </button>
+          </>
+        ) : (
+          'Sitzung wird geladen …'
+        )}
+      </div>
+    );
+  if (admin && (user.role !== 'ADMIN' || (user.organizationId && location.pathname === '/admin/audit-logs')))
+    return <Navigate to="/" replace />;
   return children;
-};
+}
 
-const AdminRoute = ({ children }) => {
-  const { token, user } = useAuth();
-  if (!token) return <Navigate to="/login" replace />;
-  if (user?.role !== 'ADMIN') return <Navigate to="/" replace />;
-  return children;
-};
+const AdminRoute = ({ children }) => <ProtectedRoute admin>{children}</ProtectedRoute>;
+
+function RouteScroll() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
 
 // Gate that hides the whole app behind the first-run wizard until an
 // ADMIN user exists. Polls /api/setup/status once at mount; while the
@@ -63,7 +86,9 @@ function SetupGate({ children }) {
         // failures) instead of being stuck on a spinner forever.
         if (!cancelled) setStatus('initialized');
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (status === 'loading') {
@@ -107,43 +132,101 @@ function AppRoutes({ onInitialized }) {
       <Route path="/datenschutz" element={<Datenschutz />} />
       <Route path="/agb" element={<AGB />} />
 
-      <Route path="/" element={
-        <ProtectedRoute><Dashboard /></ProtectedRoute>
-      } />
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute>
+            <Dashboard />
+          </ProtectedRoute>
+        }
+      />
 
-      <Route path="/properties/new" element={
-        <ProtectedRoute><AddProperty /></ProtectedRoute>
-      } />
+      <Route
+        path="/berichte"
+        element={
+          <ProtectedRoute>
+            <Reports />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/properties/new"
+        element={
+          <ProtectedRoute>
+            <PropertyForm />
+          </ProtectedRoute>
+        }
+      />
 
-      <Route path="/properties/:id" element={
-        <ProtectedRoute><PropertyDetail /></ProtectedRoute>
-      } />
+      <Route
+        path="/properties/:id"
+        element={
+          <ProtectedRoute>
+            <PropertyDetail />
+          </ProtectedRoute>
+        }
+      />
 
-      <Route path="/properties/:id/edit" element={
-        <ProtectedRoute><EditProperty /></ProtectedRoute>
-      } />
+      <Route
+        path="/properties/:id/edit"
+        element={
+          <ProtectedRoute>
+            <PropertyForm />
+          </ProtectedRoute>
+        }
+      />
 
-      <Route path="/inspection/new/:propertyId" element={
-        <ProtectedRoute><InspectionWizard /></ProtectedRoute>
-      } />
+      <Route
+        path="/inspection/new/:propertyId"
+        element={
+          <ProtectedRoute>
+            <InspectionWizard />
+          </ProtectedRoute>
+        }
+      />
 
-      <Route path="/inspection/finish/:id" element={
-        <ProtectedRoute><InspectionFinish /></ProtectedRoute>
-      } />
+      <Route
+        path="/inspection/finish/:id"
+        element={
+          <ProtectedRoute>
+            <InspectionFinish />
+          </ProtectedRoute>
+        }
+      />
 
       {/* Admin Routes */}
-      <Route path="/admin/users" element={
-        <AdminRoute><UserManagement /></AdminRoute>
-      } />
-      <Route path="/admin/checklist" element={
-        <AdminRoute><ChecklistManagement /></AdminRoute>
-      } />
-      <Route path="/admin/organizations" element={
-        <AdminRoute><OrganizationManagement /></AdminRoute>
-      } />
-      <Route path="/admin/audit-logs" element={
-        <AdminRoute><AuditLogs /></AdminRoute>
-      } />
+      <Route
+        path="/admin/users"
+        element={
+          <AdminRoute>
+            <UserManagement />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/checklist"
+        element={
+          <AdminRoute>
+            <ChecklistManagement />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/organizations"
+        element={
+          <AdminRoute>
+            <OrganizationManagement />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/audit-logs"
+        element={
+          <AdminRoute>
+            <AuditLogs />
+          </AdminRoute>
+        }
+      />
 
       <Route path="*" element={<NotFound />} />
     </Routes>
@@ -155,20 +238,18 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <ToastProvider>
-        <Router>
-          <AuthProvider>
-            <div className="min-h-screen bg-gray-100/50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 font-sans">
-              <SkipToContent />
-              <OfflineBanner />
-              <main id="main-content">
-              <SetupGate>
-                {(onInitialized) => <AppRoutes onInitialized={onInitialized} />}
-              </SetupGate>
-              </main>
-              <CookieBanner />
-            </div>
-          </AuthProvider>
-        </Router>
+          <Router>
+            <AuthProvider>
+              <div className="app-root">
+                <SkipToContent />
+                <OfflineBanner />
+                <main id="main-content">
+                  <SetupGate>{(onInitialized) => <AppRoutes onInitialized={onInitialized} />}</SetupGate>
+                </main>
+                <RouteScroll />
+              </div>
+            </AuthProvider>
+          </Router>
         </ToastProvider>
       </ThemeProvider>
     </ErrorBoundary>

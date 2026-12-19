@@ -4,7 +4,7 @@ const prisma = new PrismaClient();
 async function main() {
     console.log('Start seeding ...');
 
-    // ÖNORM B 1300 — Comprehensive checklist (55 items, 11 categories)
+    // Sample inspection checklist. Review and adapt it before field use.
     const categories = [
         {
             name: 'Dachkonstruktion & Dacheindeckung',
@@ -118,46 +118,26 @@ async function main() {
         },
     ];
 
-    let totalItems = 0;
-    for (let i = 0; i < categories.length; i++) {
-        const cat = categories[i];
-        const category = await prisma.checklistCategory.create({
-            data: {
-                name: cat.name,
-                sort_order: i,
-                items: {
-                    create: cat.items.map((text, j) => ({ text, sort_order: j }))
-                }
-            }
-        });
-        totalItems += cat.items.length;
-        console.log(`Created category: ${category.name} (${cat.items.length} items)`);
-    }
-
-    console.log(`Total: ${categories.length} categories, ${totalItems} checklist items`);
-
-    // Demo Properties
-    const properties = [
-        {
-            address: 'Musterstraße 1, 1010 Wien',
-            owner_name: 'ImmoTrust GmbH',
-            units_count: 12
-        },
-        {
-            address: 'Mozartgasse 5, 5020 Salzburg',
-            owner_name: 'Privatstiftung Müller',
-            units_count: 8
+    // Only bootstrap an empty installation. Never merge defaults into an
+    // operator's customized checklist or add example properties at install.
+    await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "ChecklistCategory" IN SHARE ROW EXCLUSIVE MODE`;
+        if (await tx.checklistCategory.count()) {
+            console.log('Checklist already configured. No changes were made.');
+            return;
         }
-    ];
-
-    for (const prop of properties) {
-        const property = await prisma.property.create({
-            data: prop
-        });
-        console.log(`Created property: ${property.address}`);
-    }
-
-    console.log('Seeding finished.');
+        for (const [i, category] of categories.entries()) {
+            await tx.checklistCategory.create({
+                data: {
+                    name: category.name,
+                    sort_order: i,
+                    items: {
+                        create: category.items.map((text, j) => ({ text, sort_order: j }))
+                    }
+                }
+            });
+        }
+    });
 }
 
 main()

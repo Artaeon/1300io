@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 
 // Rate limits in the test environment are a footgun: a 5-per-15-minute
 // login limit saturates across the suite after a handful of tests and

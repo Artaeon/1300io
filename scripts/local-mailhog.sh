@@ -12,7 +12,7 @@
 #   scripts/local-mailhog.sh ui      # print the web UI URL
 #
 # After `start`:
-#   $(./scripts/local-mailhog.sh env)
+#   eval "$(./scripts/local-mailhog.sh env)"
 #   cd server && npm run dev
 #   open http://localhost:8026   # inbox
 set -euo pipefail
@@ -28,8 +28,8 @@ case "${1:-}" in
       docker start "${NAME}" >/dev/null
     else
       docker run -d --name "${NAME}" \
-        -p "${SMTP_PORT}:1025" \
-        -p "${UI_PORT}:8025" \
+        -p "127.0.0.1:${SMTP_PORT}:1025" \
+        -p "127.0.0.1:${UI_PORT}:8025" \
         mailhog/mailhog >/dev/null
       echo "started ${NAME}"
     fi
@@ -51,7 +51,7 @@ case "${1:-}" in
     echo "export SMTP_HOST='localhost'"
     echo "export SMTP_PORT='${SMTP_PORT}'"
     echo "export SMTP_SECURE='false'"
-    echo "export SMTP_FROM='1300.io dev <no-reply@dev.1300.io>'"
+    echo "export SMTP_FROM='1300.io dev <no-reply@example.invalid>'"
     ;;
   ui)
     echo "http://localhost:${UI_PORT}"

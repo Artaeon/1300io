@@ -13,6 +13,8 @@ import {
   validateParams,
 } from '../schemas';
 import type { z } from 'zod';
+import type { Prisma } from '@prisma/client';
+import { httpError } from '../lib/inspectionLifecycle';
 
 const router = Router();
 
@@ -21,6 +23,32 @@ type UpdateCategory = z.infer<typeof updateCategorySchema>;
 type CreateItem = z.infer<typeof createItemSchema>;
 type UpdateItem = z.infer<typeof updateItemSchema>;
 type IdParam = z.infer<typeof idParamSchema>;
+
+// Unanswered questions in the frozen checklist have no result FK yet.
+// Check them explicitly before removing any item from the catalog.
+async function removeItems(tx: Prisma.TransactionClient, ids: number[]) {
+  if (!ids.length) return;
+  const draft = await tx.$queryRaw<{ id: number }[]>`
+    SELECT d.id FROM "Inspection" d,
+      LATERAL jsonb_array_elements(d.checklist) category,
+      LATERAL jsonb_array_elements(category->'items') item
+    WHERE d.status = 'DRAFT' AND (item->>'id')::int = ANY(${ids}::int[]) LIMIT 1
+  `;
+  const used = await tx.inspectionResult.findFirst({ where: { checklist_item_id: { in: ids } } });
+  if (draft.length || used) {
+    throw httpError(409, 'Dieser Prüfpunkt wird bereits in einer Begehung verwendet.');
+  }
+  await tx.checklistItem.deleteMany({ where: { id: { in: ids } } });
+  const properties = await tx.property.findMany({
+    where: { excludedItemIds: { hasSome: ids } }, select: { id: true, excludedItemIds: true },
+  });
+  for (const property of properties) {
+    await tx.property.update({
+      where: { id: property.id },
+      data: { excludedItemIds: property.excludedItemIds.filter(id => !ids.includes(id)) },
+    });
+  }
+}
 
 router.get(
   '/categories',
@@ -101,8 +129,12 @@ router.delete(
       return;
     }
 
-    await prisma.checklistItem.deleteMany({ where: { category_id: id } });
-    await prisma.checklistCategory.delete({ where: { id } });
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "ChecklistCategory", "ChecklistItem" IN SHARE ROW EXCLUSIVE MODE`;
+      const items = await tx.checklistItem.findMany({ where: { category_id: id }, select: { id: true } });
+      await removeItems(tx, items.map(item => item.id));
+      await tx.checklistCategory.delete({ where: { id } });
+    });
 
     await createAuditEntry({
       action: 'DELETE',
@@ -186,7 +218,10 @@ router.delete(
       return;
     }
 
-    await prisma.checklistItem.delete({ where: { id } });
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "ChecklistItem" IN SHARE ROW EXCLUSIVE MODE`;
+      await removeItems(tx, [id]);
+    });
     await createAuditEntry({
       action: 'DELETE',
       entityType: 'ChecklistItem',

@@ -9,7 +9,7 @@ import { config } from '../config';
  *   - If SMTP_HOST is set, a real SMTP transport is created (nodemailer
  *     handles connection pooling + retries internally).
  *   - If unset, the module falls back to a 'jsonTransport' that only
- *     logs — useful for dev without MailHog, and for tests. No
+ *     logs the transport status. Mail content remains private. No
  *     outbound traffic in this mode.
  *
  * `sendMail` never throws into the caller's request path: email
@@ -59,35 +59,18 @@ export interface MailMessage {
 export async function sendMail(msg: MailMessage): Promise<boolean> {
   try {
     const t = getTransporter();
-    const info = await t.sendMail({
+    await t.sendMail({
       from: config.smtp.from,
       to: msg.to,
       subject: msg.subject,
       text: msg.text,
       html: msg.html,
     });
-    if (transportKind === 'json') {
-      // Logs the rendered message so devs can copy links out without
-      // a real SMTP server.
-      logger.info('Mailer (jsonTransport)', {
-        to: msg.to,
-        subject: msg.subject,
-        body: msg.text,
-      });
-    } else {
-      logger.info('Mailer: message sent', {
-        to: msg.to,
-        subject: msg.subject,
-        messageId: info.messageId,
-      });
-    }
+    logger.info(transportKind === 'json' ? 'Mailer: delivery disabled' : 'Mailer: message sent');
     return true;
-  } catch (err) {
-    logger.warn('Mailer: send failed', {
-      to: msg.to,
-      subject: msg.subject,
-      error: err instanceof Error ? err.message : String(err),
-    });
+  } catch {
+    // SMTP errors may themselves include addresses and excerpts of the body.
+    logger.warn('Mailer: send failed', { transportKind });
     return false;
   }
 }
@@ -96,5 +79,5 @@ export async function sendMail(msg: MailMessage): Promise<boolean> {
 // hitting the global singleton.
 export function __setTransporterForTests(t: Transporter | null): void {
   transporter = t;
-  transportKind = t ? 'json' : 'json';
+  transportKind = 'json';
 }

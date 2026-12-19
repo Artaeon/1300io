@@ -31,11 +31,11 @@ export default function RequestVerification() {
     };
 
     return (
-        <div className="min-h-screen flex flex-col bg-gradient-to-b from-blue-50 to-gray-100 dark:from-gray-950 dark:to-gray-900">
+        <div className="min-h-screen flex flex-col bg-white dark:bg-gray-950">
             <div className="flex-1 flex items-center justify-center p-4">
-                <div className="hover-lift bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-xl hover:shadow-2xl max-w-sm w-full animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
+                <div className="bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-sm max-w-sm w-full animate-fade-in-up ring-1 ring-gray-200/60 dark:ring-gray-800/60">
                     <div className="flex justify-center mb-6">
-                        <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl animate-breathe">
+                        <div className="bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/40 dark:to-indigo-900/40 p-3 rounded-2xl ">
                             <Mail size={32} className="text-blue-600 dark:text-blue-400" />
                         </div>
                     </div>
@@ -68,7 +68,7 @@ export default function RequestVerification() {
                             </p>
                             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
                                 <div>
-                                    <label htmlFor="request-verif-email" className="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-1">Email</label>
+                                    <label htmlFor="request-verif-email" className="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-1">E-Mail</label>
                                     <input
                                         id="request-verif-email"
                                         type="email"

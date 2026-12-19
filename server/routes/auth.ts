@@ -62,6 +62,10 @@ router.post(
   '/register',
   validateBody(registerSchema),
   asyncHandler(async (req, res) => {
+    if (!config.allowRegistration) {
+      res.status(403).json({ error: 'Registration disabled. Contact your administrator.' });
+      return;
+    }
     const { email, password, name } = req.validatedBody as Register;
 
     const existingUser = await prisma.user.findUnique({ where: { email } });
@@ -99,7 +103,7 @@ router.post(
 
     res.status(201).json({
       message: 'User created',
-      user: { id: user.id, email: user.email, name: user.name, role: user.role },
+      user: { id: user.id, email: user.email, name: user.name, role: user.role, organizationId: user.organizationId },
       emailVerificationSent: true,
     });
   }),
@@ -179,7 +183,7 @@ router.post(
     res.json({
       token: accessToken,
       refreshToken,
-      user: { id: user.id, email: user.email, name: user.name, role: user.role },
+      user: { id: user.id, email: user.email, name: user.name, role: user.role, organizationId: user.organizationId },
     });
   }),
 );
@@ -256,6 +260,7 @@ router.post(
         email: stored.user.email,
         name: stored.user.name,
         role: stored.user.role,
+        organizationId: stored.user.organizationId,
       },
     });
   }),

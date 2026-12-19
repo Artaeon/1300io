@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import prisma from '../lib/prisma';
 import { asyncHandler } from '../middleware/errorHandler';
-import { authenticateToken, authorizeRoles } from '../middleware/auth';
+import { authenticateToken, authorizeRoles, injectOrgFilter, canAccessOrg } from '../middleware/auth';
 import { createAuditEntry, getAuditContext } from '../audit';
 import {
   createUserSchema,
@@ -20,11 +20,29 @@ type UpdateUser = z.infer<typeof updateUserSchema>;
 type IdParam = z.infer<typeof idParamSchema>;
 
 router.get(
+  '/me',
+  authenticateToken,
+  asyncHandler(async (req, res) => {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { id: true, name: true, role: true, organizationId: true },
+    });
+    if (!user) {
+      res.status(401).json({ error: 'Session expired' });
+      return;
+    }
+    res.set('Cache-Control', 'no-store').json(user);
+  }),
+);
+
+router.get(
   '/',
   authenticateToken,
   authorizeRoles('ADMIN'),
-  asyncHandler(async (_req, res) => {
+  injectOrgFilter,
+  asyncHandler(async (req, res) => {
     const users = await prisma.user.findMany({
+      where: req.orgFilter,
       select: {
         id: true,
         email: true,
@@ -55,7 +73,7 @@ router.post(
 
     const hashedPassword = await bcrypt.hash(password, 12);
     const user = await prisma.user.create({
-      data: { email, password: hashedPassword, name, role },
+      data: { email, password: hashedPassword, name, role, organizationId: req.user?.organizationId ?? null },
     });
 
     await createAuditEntry({
@@ -84,7 +102,7 @@ router.put(
   asyncHandler(async (req, res) => {
     const { id } = req.validatedParams as IdParam;
     const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
+    if (!user || !canAccessOrg(req.user, user.organizationId)) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
@@ -93,6 +111,10 @@ router.put(
     const data: Partial<{ email: string; password: string; name: string; role: string }> = {
       ...body,
     };
+    if (user.id === req.user?.userId && data.role && data.role !== user.role) {
+      res.status(409).json({ error: 'Die eigene Rolle kann nicht geändert werden.' });
+      return;
+    }
     if (data.password) {
       data.password = await bcrypt.hash(data.password, 12);
     }
@@ -131,7 +153,7 @@ router.delete(
   asyncHandler(async (req, res) => {
     const { id } = req.validatedParams as IdParam;
     const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
+    if (!user || !canAccessOrg(req.user, user.organizationId)) {
       res.status(404).json({ error: 'User not found' });
       return;
     }

@@ -71,6 +71,9 @@
           "address": { "type": "string" },
           "owner_name": { "type": "string" },
           "units_count": { "type": "integer" },
+          "excludedItemIds": { "type": "array", "items": { "type": "integer" }, "uniqueItems": true, "description": "Exclusions apply to future inspections only." },
+          "openDefectCount": { "type": "integer", "readOnly": true },
+          "draftId": { "type": "integer", "nullable": true, "readOnly": true },
           "organizationId": { "type": "integer", "nullable": true }
         }
       },
@@ -82,7 +85,31 @@
           "date": { "type": "string", "format": "date-time" },
           "ended_at": { "type": "string", "format": "date-time", "nullable": true },
           "status": { "type": "string", "enum": ["DRAFT", "COMPLETED"] },
-          "inspector_name": { "type": "string" }
+          "inspector_name": { "type": "string" },
+          "checklist": { "type": "array", "items": { "type": "object" }, "description": "Categories with items frozen at start" },
+          "propertySnapshot": { "type": "object", "nullable": true, "description": "Address, owner and unit count at completion" }
+        }
+      },
+      "Finding": {
+        "type": "object",
+        "properties": {
+          "location": { "type": "string", "nullable": true, "maxLength": 200 },
+          "comment": { "type": "string", "nullable": true, "maxLength": 2000 },
+          "photoUrl": { "type": "string", "nullable": true, "maxLength": 500 },
+          "assignee": { "type": "string", "nullable": true, "maxLength": 200 },
+          "dueDate": { "type": "string", "nullable": true, "format": "date" }
+        }
+      },
+      "SaveResult": {
+        "type": "object",
+        "required": ["checklistItemId", "status"],
+        "properties": {
+          "checklistItemId": { "type": "integer" },
+          "status": { "type": "string", "enum": ["OK", "DEFECT", "NOT_APPLICABLE"] },
+          "comment": { "type": "string", "nullable": true },
+          "photoUrl": { "type": "string", "nullable": true },
+          "findings": { "type": "array", "maxItems": 50, "items": { "$ref": "#/components/schemas/Finding" }, "description": "New DEFECT observations. Use [] to retain existing open issues without duplicates. Omit for a single legacy observation using comment/photoUrl." },
+          "resolvedDefectIds": { "type": "array", "items": { "type": "integer" }, "uniqueItems": true, "description": "Explicit IDs to close at completion on this object and item. Only for OK or DEFECT." }
         }
       },
       "InspectionResult": {
@@ -93,13 +120,27 @@
           "checklist_item_id": { "type": "integer" },
           "status": { "type": "string", "enum": ["OK", "DEFECT", "NOT_APPLICABLE"] },
           "comment": { "type": "string", "nullable": true },
-          "photo_url": { "type": "string", "nullable": true }
+          "photo_url": { "type": "string", "nullable": true },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/Finding" } },
+          "resolvedDefectIds": { "type": "array", "items": { "type": "integer" } },
+          "carriedDefectIds": { "type": "array", "items": { "type": "integer" } }
         }
       }
     }
   },
   "security": [{ "bearerAuth": [] }],
   "paths": {
+    "/api/users/me": {
+      "get": {
+        "tags": ["Users"],
+        "summary": "Restore the authenticated user's ID, name, role and organization",
+        "responses": {
+          "200": { "description": "Current profile without email or credentials" },
+          "401": { "description": "Session unavailable" },
+          "403": { "description": "Invalid or expired access token" }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": ["Health"],
@@ -173,6 +214,7 @@
         "parameters": [
           { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["due","valid","expired","draft","defects"] } },
           { "name": "search", "in": "query", "schema": { "type": "string" } }
         ],
         "responses": {
@@ -184,6 +226,8 @@
                   "type": "object",
                   "properties": {
                     "data": { "type": "array", "items": { "$ref": "#/components/schemas/Property" } },
+                    "counts": { "type": "object", "description": "Property counts per status before pagination" },
+                    "unfilteredTotal": { "type": "integer" },
                     "total": { "type": "integer" },
                     "page": { "type": "integer" },
                     "limit": { "type": "integer" },
@@ -224,41 +268,70 @@
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
           "200": { "description": "Deleted" },
-          "409": { "description": "Active draft inspection exists" }
+          "409": { "description": "A draft or completed inspection exists" }
         }
       }
     },
     "/api/inspections": {
       "post": {
         "tags": ["Inspections"],
-        "summary": "Start a new inspection (DRAFT status)",
-        "responses": { "201": { "description": "Created" } }
+        "summary": "Start a draft using the current property checklist",
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "type": "object", "required": ["propertyId", "inspectorName"], "properties": {
+            "propertyId": { "type": "integer" }, "inspectorName": { "type": "string" }
+          } }
+        } } },
+        "responses": {
+          "201": { "description": "Draft created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Inspection" } } } },
+          "409": { "description": "No active checklist items" }
+        }
+      }
+    },
+    "/api/inspections/history": {
+      "get": {
+        "tags": ["Inspections"],
+        "summary": "Completed inspections for the current organization or property",
+        "parameters": [
+          { "name": "propertyId", "in": "query", "schema": { "type": "integer" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Paginated history" } }
       }
     },
     "/api/inspections/{id}/results": {
+      "get": {
+        "tags": ["Inspections"],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Saved results", "content": { "application/json": { "schema": {
+          "type": "array", "items": { "$ref": "#/components/schemas/InspectionResult" }
+        } } } } }
+      },
       "post": {
         "tags": ["Inspections"],
-        "summary": "Save a single checklist result; auto-creates/resolves defects",
+        "summary": "Save a draft answer without affecting recorded defects",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SaveResult" } } } },
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
           "200": { "description": "Updated existing result" },
           "201": { "description": "Created new result" },
-          "400": { "description": "Inspection already completed" }
+          "400": { "description": "Invalid answer or inspection already completed" },
+          "409": { "description": "Stale defect reference" }
         }
       }
     },
     "/api/inspections/{id}/complete": {
       "post": {
         "tags": ["Inspections"],
-        "summary": "Mark inspection as COMPLETED",
+        "summary": "Validate every item, apply findings and explicit resolutions, then seal the inspection atomically",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
-        "responses": { "200": { "description": "OK" } }
+        "responses": { "200": { "description": "Completed" }, "409": { "description": "Incomplete checklist or stale defect reference" } }
       }
     },
     "/api/inspections/{id}/pdf": {
       "get": {
         "tags": ["Reports"],
-        "summary": "Generate A4 PDF report",
+        "summary": "Generate A4 PDF report for a completed inspection",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": {
           "200": {
@@ -271,7 +344,7 @@
     "/api/inspections/{id}/export/csv": {
       "get": {
         "tags": ["Reports"],
-        "summary": "Export results as CSV (UTF-8 BOM, Excel-compatible)",
+        "summary": "Export completed results as CSV (UTF-8 BOM, Excel-compatible)",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": { "200": { "description": "CSV" } }
       }
@@ -279,7 +352,7 @@
     "/api/upload": {
       "post": {
         "tags": ["Upload"],
-        "summary": "Upload a photo (JPEG/PNG/WebP, max 10MB). Returns public URL.",
+        "summary": "Upload a photo (JPEG/PNG/WebP, max 10MB). Returns authenticated URL.",
         "requestBody": {
           "required": true,
           "content": {

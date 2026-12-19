@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { asyncHandler } from '../middleware/errorHandler';
-import { authenticateToken, authorizeRoles } from '../middleware/auth';
+import { authenticateToken, authorizeRoles, requireInstanceAdmin, canAccessOrg } from '../middleware/auth';
 import { createAuditEntry, getAuditContext } from '../audit';
 import {
   createOrganizationSchema,
@@ -22,8 +22,9 @@ router.get(
   '/',
   authenticateToken,
   authorizeRoles('ADMIN'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const orgs = await prisma.organization.findMany({
+      where: req.user?.organizationId ? { id: req.user.organizationId } : {},
       orderBy: { name: 'asc' },
       include: {
         _count: { select: { users: true, properties: true } },
@@ -36,7 +37,7 @@ router.get(
 router.post(
   '/',
   authenticateToken,
-  authorizeRoles('ADMIN'),
+  requireInstanceAdmin,
   validateBody(createOrganizationSchema),
   asyncHandler(async (req, res) => {
     const { name } = req.validatedBody as CreateOrg;
@@ -61,7 +62,7 @@ router.put(
   asyncHandler(async (req, res) => {
     const { id } = req.validatedParams as IdParam;
     const org = await prisma.organization.findUnique({ where: { id } });
-    if (!org) {
+    if (!org || !canAccessOrg(req.user, org.id)) {
       res.status(404).json({ error: 'Organization not found' });
       return;
     }
@@ -85,7 +86,7 @@ router.put(
 router.delete(
   '/:id',
   authenticateToken,
-  authorizeRoles('ADMIN'),
+  requireInstanceAdmin,
   validateParams(idParamSchema),
   asyncHandler(async (req, res) => {
     const { id } = req.validatedParams as IdParam;
@@ -95,8 +96,11 @@ router.delete(
       return;
     }
 
-    await prisma.user.updateMany({ where: { organizationId: id }, data: { organizationId: null } });
-    await prisma.property.updateMany({ where: { organizationId: id }, data: { organizationId: null } });
+    if (await prisma.property.count({ where: { organizationId: id } })
+      || await prisma.user.count({ where: { organizationId: id } })) {
+      res.status(409).json({ error: 'Organisation enthält noch Objekte oder Benutzer.' });
+      return;
+    }
     await prisma.organization.delete({ where: { id } });
 
     await createAuditEntry({
@@ -113,7 +117,7 @@ router.delete(
 router.put(
   '/:id/users/:userId',
   authenticateToken,
-  authorizeRoles('ADMIN'),
+  requireInstanceAdmin,
   validateParams(idParamSchema),
   asyncHandler(async (req, res) => {
     const orgId = (req.validatedParams as IdParam).id;
@@ -143,7 +147,7 @@ router.put(
 router.delete(
   '/:id/users/:userId',
   authenticateToken,
-  authorizeRoles('ADMIN'),
+  requireInstanceAdmin,
   validateParams(idParamSchema),
   asyncHandler(async (req, res) => {
     const userId = parseInt(String(req.params.userId ?? ''), 10);
@@ -152,7 +156,15 @@ router.delete(
       return;
     }
 
-    await prisma.user.update({ where: { id: userId }, data: { organizationId: null } });
+    const id = (req.validatedParams as IdParam).id;
+    const updated = await prisma.user.updateMany({
+      where: { id: userId, organizationId: id, role: { not: 'ADMIN' } },
+      data: { organizationId: null },
+    });
+    if (!updated.count) {
+      res.status(409).json({ error: 'Benutzer nicht zugewiesen oder Administratorkonto.' });
+      return;
+    }
     res.json({ message: 'User removed from organization' });
   }),
 );

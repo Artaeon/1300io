@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-# ---- build stage ----
-FROM node:22-alpine AS build
+# ---- development stage with TypeScript tooling ----
+FROM node:22-alpine AS development
 
 RUN apk add --no-cache openssl
 
@@ -14,6 +14,7 @@ RUN npm ci
 COPY prisma ./prisma
 RUN npx prisma generate
 
+FROM development AS build
 # Source
 COPY . .
 RUN npm run build
@@ -28,7 +29,7 @@ RUN apk add --no-cache openssl tini
 
 WORKDIR /app
 
-# Runtime needs: compiled dist/, prunned node_modules, prisma client + migrations,
+# Runtime needs: compiled dist/, pruned node_modules, prisma client + migrations,
 # package.json for npx to find prisma, and the uploads dir.
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules ./node_modules

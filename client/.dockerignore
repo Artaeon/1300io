@@ -6,6 +6,15 @@ dist
 .env
 .env.*
 !.env.example
+.npmrc
+*.key
+*.pem
+*.p12
+*.pfx
+secrets
+backups
+uploads
+exports
 
 # tests and dev tooling
 __tests__

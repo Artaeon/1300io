@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Building inspections
+- Keep separate findings for each location, with individual photos, responsibilities and due dates.
+- Carry unresolved findings forward. Apply explicit repairs only when a follow-up inspection is completed.
+- Select checklist items per property. Save the checklist when a draft starts and property details when it closes.
+- Queue unconfirmed answers and photos in the browser. Retry on reconnect and prevent completion until synchronized.
+- Export PDF and CSV reports from the inspection history. See [upgrade notes](docs/DEPLOYMENT.md#upgrading-an-existing-installation) before migrating existing installations.
+
+### Interface and self-hosting
+- New responsive object search, inspection workflow, report archive, house-and-check wordmark and light and dark themes.
+- Restrict organization administration and photo access. Public registration in production requires explicit opt-in.
+- Isolate database tests and local development, provide an optional fictional demo and generate screenshots without a live account.
+
+
 ### Added — Infrastructure & Deployment
 - PostgreSQL service in production docker-compose with persistent named volumes for database and uploads
 - Versioned Prisma migrations (initial migration replaces the `db push` workflow)
@@ -36,8 +49,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added — Product
 - ErrorBoundary wraps the app; 404 page; dedicated NotFound component
-- Cookie / storage notice (DSGVO transparency, dismissible once)
-- Impressum, Datenschutz, AGB (Austrian ECG + DSGVO compliance surface)
+- Operator-configurable contact details and information about browser storage
 - Audit log viewer at `/admin/audit-logs` with filters and previous/new-state diffs
 - Image optimization on upload (sharp): 2048px max, re-encoded with mozjpeg / PNG 9 / WebP 85
 - OpenAPI 3 spec at `/api/openapi.json` + Swagger UI at `/api/docs`
@@ -56,5 +68,5 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - Production data was ephemeral — the compose file had no volumes. Now it does
-- Placeholder phone number in Impressum (`+43 (0) XXX XXX XXX`) — read from `VITE_IMPRESSUM_PHONE` or omitted
+- Placeholder phone number in Impressum (`+43 (0) XXX XXX XXX`) — read from `VITE_LEGAL_PHONE` or omitted
 - Test setup no longer clobbers a CI-provided `DATABASE_URL` with `file:./test.db`

@@ -15,7 +15,7 @@ export interface JwtUser {
 declare module 'express-serve-static-core' {
   interface Request {
     user?: JwtUser;
-    orgFilter?: { organizationId?: number };
+    orgFilter?: { organizationId?: number | null };
   }
 }
 
@@ -47,21 +47,15 @@ export function authorizeRoles(...roles: UserRole[]) {
   };
 }
 
-// Scope queries to the caller's organization. See routes for usage.
-//   - ADMIN with no org sees everything (req.orgFilter = {})
-//   - User with an org is scoped to it
-//   - Non-ADMIN user with no org sees everything too (legacy behavior
-//     preserved for test compatibility; canAccessOrg below tightens
-//     id-based endpoints)
+// Keep lists and individual object lookups in the same scope. Only
+// administrators without an assigned organization see the whole instance.
 export function injectOrgFilter(req: Request, _res: Response, next: NextFunction): void {
   if (!req.user) return next();
   if (req.user.role === 'ADMIN' && !req.user.organizationId) {
     req.orgFilter = {};
     return next();
   }
-  req.orgFilter = req.user.organizationId
-    ? { organizationId: req.user.organizationId }
-    : {};
+  req.orgFilter = { organizationId: req.user.organizationId ?? null };
   next();
 }
 
@@ -95,4 +89,13 @@ export function requireOrgAccess(
       next(err);
     }
   };
+}
+
+// Instance-wide settings and audit records span multiple organizations.
+export function requireInstanceAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (req.user?.role !== 'ADMIN' || req.user.organizationId != null) {
+    res.status(403).json({ error: 'Instance administrator required' });
+    return;
+  }
+  next();
 }

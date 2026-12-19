@@ -179,6 +179,7 @@ export default function ChecklistManagement() {
                 </button>
             </div>
 
+            <p className="notice mb-5">Dieser Katalog gilt für alle Organisationen der Installation. Den Prüfumfang pro Gebäude wählen Sie beim Bearbeiten des Objekts.</p>
             {loading ? (
                 <div className="flex justify-center py-12">
                     <Loader2 size={32} className="animate-spin text-blue-600 dark:text-blue-400" />
@@ -194,7 +195,7 @@ export default function ChecklistManagement() {
                 <div className="space-y-3">
                     {categories.map((cat) => (
                         <div key={cat.id} className="hover-lift bg-white dark:bg-gray-900 rounded-2xl shadow-sm hover:shadow-lg overflow-hidden ring-1 ring-gray-200/60 dark:ring-gray-800/60">
-                            <div className="flex items-center px-4 py-3 bg-gray-50 dark:bg-gray-800/50 border-b border-gray-100 dark:border-gray-800">
+                            <div className="category-head flex items-center px-4 py-3 bg-gray-50 dark:bg-gray-800/50 border-b border-gray-100 dark:border-gray-800">
                                 <button
                                     type="button"
                                     onClick={() => toggleExpand(cat.id)}

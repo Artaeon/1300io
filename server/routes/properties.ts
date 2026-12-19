@@ -19,12 +19,24 @@ import {
 } from '../schemas';
 import type { z } from 'zod';
 import type { Prisma } from '@prisma/client';
+import { checklistOf, httpError } from '../lib/inspectionLifecycle';
 
 const router = Router();
 
 type CreateProperty = z.infer<typeof createPropertySchema>;
 type UpdateProperty = z.infer<typeof updatePropertySchema>;
 type IdParam = z.infer<typeof idParamSchema>;
+
+async function checkExclusions(ids?: number[]) {
+  if (!ids?.length) return;
+  const [selected, total] = await prisma.$transaction([
+    prisma.checklistItem.count({ where: { id: { in: ids } } }),
+    prisma.checklistItem.count(),
+  ]);
+  if (selected !== ids.length || selected === total) {
+    throw httpError(400, 'Mindestens ein gültiger Prüfpunkt muss übrig bleiben.');
+  }
+}
 
 router.get(
   '/',
@@ -49,59 +61,64 @@ router.get(
       ...(search
         ? {
             OR: [
-              { address: { contains: search } },
-              { owner_name: { contains: search } },
+              { address: { contains: search, mode: 'insensitive' } },
+              { owner_name: { contains: search, mode: 'insensitive' } },
             ],
           }
         : {}),
     };
 
-    const [total, properties] = await Promise.all([
-      prisma.property.count({ where }),
+    const oneYearAgo = new Date();
+    oneYearAgo.setUTCFullYear(oneYearAgo.getUTCFullYear() - 1);
+    const completed = { status: 'COMPLETED' };
+    const recent = { ...completed, ended_at: { gt: oneYearAgo } };
+    const filters = {
+      due: { inspections: { none: completed } },
+      valid: { inspections: { some: recent } },
+      expired: { inspections: { some: completed, none: recent } },
+      draft: { inspections: { some: { status: 'DRAFT' } } },
+      defects: { defects: { some: { status: 'OPEN' } } },
+    };
+    const status = String(req.query.status ?? '');
+    const selected = Object.hasOwn(filters, status) ? status as keyof typeof filters : null;
+    const count = (filter: Prisma.PropertyWhereInput) => prisma.property.count({ where: { ...where, ...filter } });
+    // Filter in SQL before applying page boundaries. Counts describe the whole
+    // search, so each filter chip can be selected without a second round-trip.
+    const [due, valid, expired, draft, defects, properties] = await prisma.$transaction([
+      count(filters.due), count(filters.valid), count(filters.expired),
+      count(filters.draft), count(filters.defects),
       prisma.property.findMany({
-        where,
+        where: selected ? { ...where, ...filters[selected] } : where,
         skip: (page - 1) * limit,
         take: limit,
-        orderBy: { [sortKey]: sortDir },
+        orderBy: [{ [sortKey]: sortDir }, { id: sortDir }],
         include: {
+          _count: { select: { defects: { where: { status: 'OPEN' } } } },
           inspections: {
-            where: { status: 'COMPLETED' },
-            orderBy: { ended_at: 'desc' },
+            where: completed,
+            orderBy: [{ ended_at: 'desc' }, { id: 'desc' }],
             take: 1,
             select: { id: true, ended_at: true, inspector_name: true },
           },
         },
       }),
-    ]);
-
-    const data = properties.map((p) => {
-      const { inspections, ...rest } = p;
-      return { ...rest, lastInspection: inspections[0] ?? null };
+    ], { isolationLevel: 'RepeatableRead' });
+    const drafts = await prisma.inspection.findMany({
+      where: { property_id: { in: properties.map(p => p.id) }, status: 'DRAFT' },
+      distinct: ['property_id'],
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { property_id: true, id: true },
     });
-
-    // Optional status filter is applied AFTER the DB query so the
-    // client can show accurate totals per status without a full join.
-    // For large property counts this would move to a DB-side computed
-    // column — for the current size it's fine.
-    const statusFilter = String(req.query.status ?? '');
-    let filtered = data;
-    if (statusFilter === 'due' || statusFilter === 'expired' || statusFilter === 'valid') {
-      const oneYearAgo = new Date();
-      oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-      filtered = data.filter((p) => {
-        const endedAt = p.lastInspection?.ended_at;
-        if (!endedAt) return statusFilter === 'due';
-        const valid = new Date(endedAt) > oneYearAgo;
-        if (statusFilter === 'valid') return valid;
-        if (statusFilter === 'expired') return !valid;
-        return false;
-      });
-    }
-
+    const draftIds = new Map(drafts.map(row => [row.property_id, row.id]));
+    const data = properties.map(({ inspections, _count, ...property }) => ({
+      ...property, lastInspection: inspections[0] ?? null, openDefectCount: _count.defects,
+      draftId: draftIds.get(property.id) ?? null,
+    }));
+    const counts = { due, valid, expired, draft, defects };
+    const unfilteredTotal = due + valid + expired;
+    const total = selected ? counts[selected] : unfilteredTotal;
     res.json({
-      data: filtered,
-      total: statusFilter ? filtered.length : total,
-      unfilteredTotal: total,
+      data, counts, total, unfilteredTotal,
       page,
       limit,
       totalPages: Math.ceil(total / limit),
@@ -117,12 +134,14 @@ router.post(
   authorizeRoles('ADMIN', 'MANAGER'),
   validateBody(createPropertySchema),
   asyncHandler(async (req, res) => {
-    const { address, owner_name, units_count } = req.validatedBody as CreateProperty;
+    const { address, owner_name, units_count, excludedItemIds } = req.validatedBody as CreateProperty;
+    await checkExclusions(excludedItemIds);
     const property = await prisma.property.create({
       data: {
         address,
         owner_name,
         units_count,
+        excludedItemIds,
         organizationId: req.user?.organizationId ?? null,
       },
     });
@@ -166,6 +185,7 @@ router.put(
       return;
     }
 
+    await checkExclusions((req.validatedBody as UpdateProperty).excludedItemIds);
     const updated = await prisma.property.update({
       where: { id },
       data: req.validatedBody as UpdateProperty,
@@ -196,20 +216,12 @@ router.delete(
       return;
     }
 
-    const activeDraft = await prisma.inspection.findFirst({
-      where: { property_id: id, status: 'DRAFT' },
+    const removed = await prisma.property.deleteMany({
+      where: { id, inspections: { none: {} } },
     });
-    if (activeDraft) {
-      res.status(409).json({ error: 'Cannot delete property with active draft inspections' });
-      return;
+    if (!removed.count) {
+      throw httpError(409, 'Objekte mit Entwürfen oder Prüfberichten können nicht gelöscht werden.');
     }
-
-    await prisma.defectTracking.deleteMany({ where: { property_id: id } });
-    await prisma.inspectionResult.deleteMany({
-      where: { inspection: { property_id: id } },
-    });
-    await prisma.inspection.deleteMany({ where: { property_id: id } });
-    await prisma.property.delete({ where: { id } });
 
     await createAuditEntry({
       action: 'DELETE',
@@ -238,7 +250,7 @@ router.get(
     }
     const draft = await prisma.inspection.findFirst({
       where: { property_id: id, status: 'DRAFT' },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
     res.json(draft);
   }),
@@ -262,7 +274,7 @@ router.get(
     const qrDataUrl = await QRCode.toDataURL(inspectionUrl, {
       width: 300,
       margin: 2,
-      color: { dark: '#1e3a5f' },
+      color: { dark: '#1c1c1e' },
     });
 
     res.json({ qr: qrDataUrl, url: inspectionUrl });
@@ -283,7 +295,7 @@ router.get(
 
     const defects = await prisma.defectTracking.findMany({
       where: { property_id: id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       include: {
         checklist_item: { include: { category: true } },
         first_found_result: {
@@ -295,6 +307,23 @@ router.get(
       },
     });
 
+    // A changed category label must not reclassify past findings.
+    const origins = await prisma.inspection.findMany({
+      where: { property_id: id, id: { in: [...new Set(defects.map(d => d.first_found_result.inspection_id))] } },
+      select: { id: true, checklist: true },
+    });
+    const labels = new Map(origins.flatMap(origin =>
+      checklistOf(origin).flatMap(category => category.items.map(item => [
+        `${origin.id}:${item.id}`, { category: category.name, text: item.text },
+      ] as const)),
+    ));
+    for (const defect of defects) {
+      const label = labels.get(`${defect.first_found_result.inspection_id}:${defect.checklist_item_id}`);
+      if (label) {
+        defect.checklist_item.text = label.text;
+        defect.checklist_item.category.name = label.category;
+      }
+    }
     res.json(defects);
   }),
 );

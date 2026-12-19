@@ -1,160 +1,75 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CheckCircle, Home, Download, Loader2 } from 'lucide-react';
+import { Check, Download, FileSpreadsheet, LoaderCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast';
+import Logo from './Logo';
+import './inspection/inspection.css';
 
+// This page is read-only. Refreshing it (or following a link) must never
+// approve a draft. The explicit action lives on the wizard's review step.
 export default function InspectionFinish() {
     const { id } = useParams();
     const { authFetch } = useAuth();
     const { toast } = useToast();
-    const [isCompleting, setIsCompleting] = useState(true);
-    const [isDownloading, setIsDownloading] = useState(false);
     const [inspection, setInspection] = useState(null);
-    const [error, setError] = useState(null);
+    const [downloading, setDownloading] = useState('');
+    const [failed, setFailed] = useState(false);
 
-    // Complete the inspection on mount
     useEffect(() => {
-        const completeInspection = async () => {
-            try {
-                const response = await authFetch(`/api/inspections/${id}/complete`, {
-                    method: 'POST'
-                });
-
-                if (!response.ok) throw new Error('Failed to complete inspection');
-
-                const data = await response.json();
-                setInspection(data);
-            } catch (err) {
-                console.error('Complete inspection failed:', err);
-                setError('Prüfung konnte nicht abgeschlossen werden.');
-            } finally {
-                setIsCompleting(false);
-            }
-        };
-
-        completeInspection();
+        const controller = new AbortController();
+        authFetch('/api/inspections/' + id, { signal: controller.signal })
+            .then(response => response.ok ? response.json() : Promise.reject())
+            .then(data => { if (!controller.signal.aborted) setInspection(data); })
+            .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+        return () => controller.abort();
     }, [id, authFetch]);
 
-    const handleDownloadPDF = useCallback(async () => {
-        setIsDownloading(true);
+    async function download(format) {
+        setDownloading(format);
         try {
-            const response = await authFetch(`/api/inspections/${id}/pdf`);
-
-            if (!response.ok) throw new Error('PDF generation failed');
-
-            // Get the blob with explicit type
-            const blob = await response.blob();
-            const pdfBlob = new Blob([blob], { type: 'application/pdf' });
-
-            // Create download link with explicit filename
-            const url = window.URL.createObjectURL(pdfBlob);
+            const response = await authFetch('/api/inspections/' + id + (format === 'csv' ? '/export/csv' : '/pdf'));
+            if (!response.ok) throw new Error('Export failed');
+            const url = URL.createObjectURL(await response.blob());
             const link = document.createElement('a');
             link.href = url;
-            link.download = `Begehung_Protokoll_${id}.pdf`;
-            link.style.display = 'none';
-
+            link.download = 'Pruefbericht-' + id + '.' + format;
             document.body.appendChild(link);
             link.click();
-
-            // Cleanup
-            setTimeout(() => {
-                window.URL.revokeObjectURL(url);
-                document.body.removeChild(link);
-            }, 100);
-
-        } catch (err) {
-            console.error('PDF download failed:', err);
-            toast.error('PDF konnte nicht heruntergeladen werden.', {
-                action: { label: 'Erneut', onClick: () => handleDownloadPDF() },
-            });
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+        } catch {
+            toast.error('Der Bericht konnte nicht heruntergeladen werden. Bitte erneut versuchen.');
         } finally {
-            setIsDownloading(false);
+            setDownloading('');
         }
-    }, [id, authFetch, toast]);
-
-    if (isCompleting) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-screen p-6 bg-gray-100/50 dark:bg-gray-950">
-                <Loader2 size={48} className="animate-spin text-blue-600 dark:text-blue-400 mb-4" />
-                <p className="text-gray-600 dark:text-gray-400">Prüfung wird abgeschlossen...</p>
-            </div>
-        );
     }
 
-    if (error) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-screen p-6 bg-gray-100/50 dark:bg-gray-950">
-                <div className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 p-4 rounded-xl mb-4">{error}</div>
-                <Link to="/" className="link-underline text-blue-600 dark:text-blue-400 font-medium">Zurück zum Dashboard</Link>
-            </div>
-        );
-    }
-
+    if (!inspection && !failed) return <div className="iw-loading" role="status">Bericht wird geladen …</div>;
     return (
-        <div className="flex flex-col items-center justify-center min-h-screen p-6 text-center bg-gradient-to-b from-green-50 to-white dark:from-gray-950 dark:to-gray-900">
-            <div className="hover-lift bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl p-8 rounded-2xl shadow-xl hover:shadow-2xl max-w-sm w-full animate-pop-in ring-1 ring-gray-200/60 dark:ring-gray-800/60">
-                {/* Success Animation */}
-                <div className="flex justify-center mb-6">
-                    <div className="bg-gradient-to-br from-green-400 to-emerald-600 p-4 rounded-2xl shadow-lg animate-breathe">
-                        <CheckCircle size={64} className="text-white" />
-                    </div>
-                </div>
-
-                <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Fertig!</h1>
-                <p className="text-gray-600 dark:text-gray-400 mb-2">
-                    Die Prüfung wurde erfolgreich abgeschlossen und gespeichert.
-                </p>
-
-                {inspection?.property && (
-                    <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
-                        {inspection.property.address}
-                    </p>
+        <div className="iw iw-center">
+            <section className="iw-sheet">
+                <Logo size={32} />
+                {inspection?.status === 'COMPLETED' ? (
+                    <>
+                        <div className="iw-success"><Check size={32} strokeWidth={2.5} /></div>
+                        <h1>Prüfung abgeschlossen</h1>
+                        <p>Bericht Nr. {id} · {new Date(inspection.ended_at).toLocaleDateString('de-AT')}</p>
+                        <button className="iw-action iw-primary" onClick={() => download('pdf')} disabled={!!downloading}>
+                            {downloading === 'pdf' ? <LoaderCircle size={18} className="animate-spin" /> : <Download size={18} />}
+                            Bericht als PDF
+                        </button>
+                        <button className="iw-action" onClick={() => download('csv')} disabled={!!downloading}>
+                            {downloading === 'csv' ? <LoaderCircle size={18} className="animate-spin" /> : <FileSpreadsheet size={18} />}
+                            Daten als CSV
+                        </button>
+                    </>
+                ) : (
+                    <h1 role="alert">{failed ? 'Bericht nicht verfügbar' : 'Prüfung noch offen'}</h1>
                 )}
-
-                <p className="text-xs text-gray-400 dark:text-gray-500 mb-8">
-                    Prüfung #{id} • {new Date().toLocaleDateString('de-AT')}
-                </p>
-
-                {/* Action Buttons */}
-                <div className="space-y-3">
-                    <button
-                        onClick={handleDownloadPDF}
-                        disabled={isDownloading}
-                        className={`btn-apple w-full font-bold py-4 rounded-xl flex items-center justify-center gap-2 shadow-lg ${isDownloading
-                                ? 'bg-gray-400 dark:bg-gray-600 text-gray-200 dark:text-gray-400 cursor-not-allowed'
-                                : 'bg-gradient-to-br from-blue-600 to-indigo-600 dark:from-blue-500 dark:to-indigo-600 text-white'
-                            }`}
-                    >
-                        {isDownloading ? (
-                            <>
-                                <Loader2 size={20} className="animate-spin" />
-                                Wird generiert...
-                            </>
-                        ) : (
-                            <>
-                                <Download size={20} />
-                                Bericht herunterladen (.pdf)
-                            </>
-                        )}
-                    </button>
-
-                    <Link
-                        to="/"
-                        className="btn-apple block w-full bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 font-bold py-4 rounded-xl hover:bg-gray-800 dark:hover:bg-gray-200"
-                    >
-                        <span className="flex items-center justify-center gap-2">
-                            <Home size={20} />
-                            Zurück zum Dashboard
-                        </span>
-                    </Link>
-                </div>
-
-                {/* Info Note */}
-                <p className="text-xs text-gray-400 dark:text-gray-500 mt-6">
-                    Der Bericht enthält alle Prüfergebnisse, dokumentierte Mängel mit Fotos und ist jederzeit vom Dashboard abrufbar.
-                </p>
-            </div>
+                {inspection && <Link className="iw-link" to={'/properties/' + inspection.property_id}>Zurück zum Objekt</Link>}
+                <Link className="iw-link" to="/">Alle Objekte</Link>
+            </section>
         </div>
     );
 }
